@@ -206,6 +206,51 @@
 </div>
 @endif
 
+<!-- Rekap Setor Kas per Kasir / Admin -->
+@if(!empty($cashier_breakdown))
+<div class="card premium-card mb-4">
+    <div class="premium-header py-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+            <h6 class="m-0 fw-bold text-dark"><i class="fa-solid fa-user-check text-success me-2"></i>Rekap Penjualan &amp; Setor Kas per Kasir</h6>
+            <small class="text-muted">Ringkasan kontribusi nota serta pemisahan omzet Tunai vs QRIS per akun pada periode terpilih.</small>
+        </div>
+        <span class="badge bg-light text-dark border rounded-pill px-3 py-2">{{ count($cashier_breakdown) }} Akun Aktif</span>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0 small" style="font-variant-numeric: tabular-nums;">
+                <thead class="table-light">
+                    <tr>
+                        <th style="width: 54px;">No</th>
+                        <th>Nama Kasir / Admin</th>
+                        <th class="text-center">Peran</th>
+                        <th class="text-center">Jumlah Nota</th>
+                        <th class="text-end">Omzet Tunai (Setor Laci)</th>
+                        <th class="text-end">Omzet QRIS</th>
+                        <th class="text-end">Total Omzet</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($cashier_breakdown as $cIdx => $cb)
+                        <tr>
+                            <td>{{ $cIdx + 1 }}</td>
+                            <td class="fw-semibold text-dark">{{ $cb['name'] }}</td>
+                            <td class="text-center">
+                                <span class="badge {{ $cb['role'] === 'admin' ? 'bg-primary' : 'bg-success' }} rounded-pill text-uppercase" style="font-size: 0.68rem;">{{ $cb['role'] }}</span>
+                            </td>
+                            <td class="text-center fw-semibold">{{ number_format($cb['tx_count'], 0, ',', '.') }} nota</td>
+                            <td class="text-end fw-semibold text-dark">Rp{{ number_format($cb['cash_sales'], 0, ',', '.') }}</td>
+                            <td class="text-end text-info fw-semibold">Rp{{ number_format($cb['qris_sales'], 0, ',', '.') }}</td>
+                            <td class="text-end fw-bold text-success">Rp{{ number_format($cb['total_sales'], 0, ',', '.') }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+@endif
+
 <!-- Laporan detail table -->
 <div class="card premium-card">
     <div class="premium-header d-flex justify-content-between align-items-center flex-wrap gap-2">

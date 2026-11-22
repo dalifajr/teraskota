@@ -130,6 +130,7 @@ Route::middleware('auth')->group(function () {
             Route::get('/invoices', [SuperAdminController::class, 'invoices'])->name('invoices');
             Route::post('/invoices', [SuperAdminController::class, 'storeInvoice'])->name('invoices.store');
             Route::get('/invoices/export', [SuperAdminController::class, 'exportInvoices'])->name('invoices.export');
+            Route::get('/invoices/{invoice}/receipt', [SuperAdminController::class, 'invoiceReceipt'])->name('invoices.receipt');
             Route::post('/invoices/{invoice}/approve', [SuperAdminController::class, 'approveInvoice'])->name('invoices.approve');
             Route::post('/invoices/{invoice}/cancel', [SuperAdminController::class, 'cancelInvoice'])->name('invoices.cancel');
 
@@ -189,6 +190,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/billing', [BillingController::class, 'index'])->name('billing.index');
         Route::post('/billing/subscribe', [BillingController::class, 'subscribe'])->name('billing.subscribe');
         Route::post('/billing/promo/check', [BillingController::class, 'checkPromo'])->name('billing.promo.check');
+        Route::get('/billing/invoice/{invoice}/receipt', [BillingController::class, 'invoiceReceipt'])->name('billing.invoice.receipt');
         Route::get('/billing/invoice/{invoice}/status', [BillingController::class, 'checkInvoiceStatus'])->name('billing.invoice.status');
         Route::post('/billing/invoice/{invoice}/cancel', [BillingController::class, 'cancelInvoice'])->name('billing.invoice.cancel');
 

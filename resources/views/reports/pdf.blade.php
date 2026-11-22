@@ -234,6 +234,38 @@
         </tbody>
     </table>
 
+    @if(!empty($cashier_breakdown) && count($cashier_breakdown) > 0)
+        <div style="font-weight: bold; font-size: 11pt; color: #11361b; margin-top: 25px; margin-bottom: 5px; text-transform: uppercase;">
+            Rekap Penjualan &amp; Setor Kas per Kasir
+        </div>
+        <table class="report-table">
+            <thead>
+                <tr>
+                    <th style="width: 35px;" class="text-center">No</th>
+                    <th>Nama Kasir / Admin</th>
+                    <th class="text-center" style="width: 75px;">Peran</th>
+                    <th class="text-center" style="width: 75px;">Nota</th>
+                    <th class="text-end" style="width: 110px;">Omzet Tunai</th>
+                    <th class="text-end" style="width: 110px;">Omzet QRIS</th>
+                    <th class="text-end" style="width: 115px;">Total Omzet</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach($cashier_breakdown as $cIdx => $cb)
+                    <tr>
+                        <td class="text-center">{{ $cIdx + 1 }}</td>
+                        <td class="fw-bold">{{ $cb['name'] }}</td>
+                        <td class="text-center">{{ strtoupper($cb['role']) }}</td>
+                        <td class="text-center">{{ number_format($cb['tx_count'], 0, ',', '.') }}</td>
+                        <td class="text-end">Rp{{ number_format($cb['cash_sales'], 0, ',', '.') }}</td>
+                        <td class="text-end">Rp{{ number_format($cb['qris_sales'], 0, ',', '.') }}</td>
+                        <td class="text-end fw-bold" style="color: #11361b;">Rp{{ number_format($cb['total_sales'], 0, ',', '.') }}</td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    @endif
+
     @if(!empty($expenses_list) && count($expenses_list) > 0)
         <div style="font-weight: bold; font-size: 11pt; color: #991b1b; margin-top: 25px; margin-bottom: 5px; text-transform: uppercase;">
             Rincian Pengeluaran Kas Operasional

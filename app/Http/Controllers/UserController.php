@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Transaction;
 use App\Models\User;
 use App\Services\SubscriptionService;
 use App\Support\TenantContext;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 
@@ -30,9 +33,24 @@ class UserController extends Controller
             ->orderBy('name', 'asc')
             ->get();
 
+        // Monthly transaction contribution per user (1 grouped query, zero N+1)
+        $monthStart = Carbon::now()->startOfMonth()->format('Y-m-d');
+        $monthEnd = Carbon::now()->endOfMonth()->format('Y-m-d');
+        $userStats = Transaction::paid()
+            ->whereDate('transaction_date', '>=', $monthStart)
+            ->whereDate('transaction_date', '<=', $monthEnd)
+            ->select(
+                'created_by',
+                DB::raw('COUNT(*) as tx_count'),
+                DB::raw('SUM(total_sales) as total_sales')
+            )
+            ->groupBy('created_by')
+            ->get()
+            ->keyBy('created_by');
+
         $userLimitInfo = $tenant ? $this->subscriptionService->checkUserLimit($tenant) : null;
 
-        return view('users.index', compact('users', 'userLimitInfo'));
+        return view('users.index', compact('users', 'userLimitInfo', 'userStats'));
     }
 
     public function store(Request $request)
@@ -46,6 +64,12 @@ class UserController extends Controller
                 return redirect()->route('users.index')->with('error', $limitCheck['message']);
             }
         }
+
+        $request->merge([
+            'name' => trim((string) $request->input('name', '')),
+            'username' => strtolower(trim((string) $request->input('username', ''))),
+            'email' => strtolower(trim((string) $request->input('email', ''))),
+        ]);
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -74,6 +98,12 @@ class UserController extends Controller
         if ($user->isSuperAdmin() || ($tenantId !== null && (int) $user->tenant_id !== $tenantId)) {
             abort(403, 'Akses ditolak. Anda tidak memiliki izin mengubah pengguna usaha lain.');
         }
+
+        $request->merge([
+            'name' => trim((string) $request->input('name', '')),
+            'username' => strtolower(trim((string) $request->input('username', ''))),
+            'email' => strtolower(trim((string) $request->input('email', ''))),
+        ]);
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],

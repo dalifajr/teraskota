@@ -305,8 +305,27 @@
                 </div>
 
                 <ul class="list-unstyled small d-grid gap-1 mb-4">
-                    <li><i class="fa-solid fa-check text-success me-2"></i>Mode Offline POS + Auto-Sync</li>
-                    <li><i class="fa-solid fa-check text-success me-2"></i>Pengeluaran Kas, Laba Bersih &amp; PDF</li>
+                    <li>
+                        @if($plan->hasFeature('offline_sync'))
+                            <i class="fa-solid fa-check text-success me-2"></i>Mode Offline POS + Auto-Sync
+                        @else
+                            <i class="fa-solid fa-xmark text-muted me-2"></i><span class="text-muted">Tanpa Mode Offline Auto-Sync</span>
+                        @endif
+                    </li>
+                    <li>
+                        @if($plan->hasFeature('expenses'))
+                            <i class="fa-solid fa-check text-success me-2"></i>Pengeluaran Kas &amp; Laba Bersih
+                        @else
+                            <i class="fa-solid fa-xmark text-muted me-2"></i><span class="text-muted">Tanpa Modul Pengeluaran Kas</span>
+                        @endif
+                    </li>
+                    <li>
+                        @if($plan->hasFeature('pdf_export'))
+                            <i class="fa-solid fa-check text-success me-2"></i>Ekspor Laporan PDF Resmi
+                        @else
+                            <i class="fa-solid fa-xmark text-muted me-2"></i><span class="text-muted">Tanpa Ekspor Laporan PDF</span>
+                        @endif
+                    </li>
                     <li>
                         @if($plan->hasFeature('qris_dynamic'))
                             <i class="fa-solid fa-star text-warning me-2"></i><strong class="text-success">QRIS Dinamis + Auto-Verify Listener</strong>
@@ -346,6 +365,7 @@
                     <th>Metode</th>
                     <th>Status</th>
                     <th>Tanggal</th>
+                    <th class="text-end">Kwitansi</th>
                 </tr>
             </thead>
             <tbody>
@@ -353,7 +373,12 @@
                     <tr>
                         <td class="fw-bold font-monospace">{{ $inv->invoice_number }}</td>
                         <td>{{ $inv->plan?->name ?? '-' }} ({{ $inv->billing_cycle === 'yearly' ? 'Tahunan' : 'Bulanan' }})</td>
-                        <td class="fw-bold">Rp{{ number_format((float)$inv->final_amount, 0, ',', '.') }}</td>
+                        <td class="fw-bold">
+                            Rp{{ number_format((float)$inv->final_amount, 0, ',', '.') }}
+                            @if($inv->promo_code_snapshot)
+                                <small class="d-block text-success fw-normal"><i class="fa-solid fa-ticket me-1"></i>{{ $inv->promo_code_snapshot }}</small>
+                            @endif
+                        </td>
                         <td class="text-uppercase">{{ $inv->payment_method }}</td>
                         <td>
                             @if($inv->status === 'paid')
@@ -365,9 +390,14 @@
                             @endif
                         </td>
                         <td>{{ $inv->created_at->translatedFormat('d M Y, H:i') }}</td>
+                        <td class="text-end">
+                            <a href="{{ route('billing.invoice.receipt', $inv->id) }}" target="_blank" class="btn btn-sm btn-outline-secondary py-0 px-2" title="Cetak / Simpan Kwitansi Invoice">
+                                <i class="fa-solid fa-print me-1"></i>Cetak
+                            </a>
+                        </td>
                     </tr>
                 @empty
-                    <tr><td colspan="6" class="text-center text-muted py-4">Belum ada riwayat tagihan langganan.</td></tr>
+                    <tr><td colspan="7" class="text-center text-muted py-4">Belum ada riwayat tagihan langganan.</td></tr>
                 @endforelse
             </tbody>
         </table>

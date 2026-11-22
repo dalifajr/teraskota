@@ -312,7 +312,7 @@ class SystemUpdateController extends Controller
             $log[] = "\n=== PEMBARUAN SISTEM BERHASIL DILAKUKAN ===";
 
             PlatformAuditLog::record(
-                'settings',
+                'system',
                 'system_update_execute',
                 'System',
                 null,
@@ -343,7 +343,7 @@ class SystemUpdateController extends Controller
             $output = Artisan::output();
 
             PlatformAuditLog::record(
-                'settings',
+                'system',
                 'system_migrate_db',
                 'System',
                 null,
@@ -366,7 +366,7 @@ class SystemUpdateController extends Controller
         Artisan::call('optimize:clear');
 
         PlatformAuditLog::record(
-            'settings',
+            'system',
             'system_clear_cache',
             'System',
             null,
@@ -388,7 +388,7 @@ class SystemUpdateController extends Controller
         }
 
         PlatformAuditLog::record(
-            'settings',
+            'system',
             'system_clear_log',
             'System',
             null,

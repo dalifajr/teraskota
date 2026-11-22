@@ -278,6 +278,16 @@ class SuperAdminController extends Controller
                                  $eq->whereNull('ends_at')->orWhere('ends_at', '>=', $now);
                              });
                       });
+            } elseif ($status === 'expiring') {
+                $soon = $now->copy()->addDays(7);
+                $query->where('is_active', true)
+                      ->where('is_lifetime', false)
+                      ->whereHas('activeSubscription', function ($sq) use ($now, $soon) {
+                          $sq->whereIn('status', ['active', 'trial'])
+                             ->whereNotNull('ends_at')
+                             ->where('ends_at', '>=', $now)
+                             ->where('ends_at', '<=', $soon);
+                      });
             } elseif ($status === 'grace') {
                 $query->where('is_active', true)
                       ->where('is_lifetime', false)
@@ -655,6 +665,7 @@ class SuperAdminController extends Controller
             'plan_id' => ['required', 'exists:plans,id'],
             'billing_cycle' => ['required', 'in:monthly,yearly'],
             'payment_method' => ['required', 'in:qris,transfer'],
+            'promo_code' => ['nullable', 'string', 'max:50'],
         ]);
 
         $tenant = Tenant::findOrFail($validated['tenant_id']);
@@ -664,12 +675,30 @@ class SuperAdminController extends Controller
             return back()->with('error', 'Pilih paket berbayar yang valid untuk menerbitkan invoice.');
         }
 
+        $promo = null;
+        if (!empty($validated['promo_code'])) {
+            $code = strtoupper(trim((string) $validated['promo_code']));
+            $promo = PromoCode::with('plan')->where('code', $code)->first();
+            if (!$promo) {
+                return back()->with('error', "Kode promo \"{$code}\" tidak ditemukan.");
+            }
+            $check = $promo->checkValidity($plan);
+            if (!$check['valid']) {
+                return back()->with('error', $check['message']);
+            }
+        }
+
         $invoice = $this->subscriptionService->createInvoice(
             $tenant,
             $plan,
             $validated['billing_cycle'],
-            $validated['payment_method']
+            $validated['payment_method'],
+            $promo
         );
+
+        $promoSuffix = $invoice->discount_amount > 0
+            ? " · promo {$invoice->promo_code_snapshot} (-Rp" . number_format((float) $invoice->discount_amount, 0, ',', '.') . ')'
+            : '';
 
         PlatformAuditLog::record(
             'invoice',
@@ -677,10 +706,29 @@ class SuperAdminController extends Controller
             'SubscriptionInvoice',
             $invoice->id,
             $invoice->invoice_number,
-            "Menerbitkan invoice manual {$invoice->invoice_number} untuk {$tenant->name} ({$plan->name} {$validated['billing_cycle']}, Rp" . number_format((float) $invoice->final_amount, 0, ',', '.') . ').'
+            "Menerbitkan invoice manual {$invoice->invoice_number} untuk {$tenant->name} ({$plan->name} {$validated['billing_cycle']}, Rp" . number_format((float) $invoice->final_amount, 0, ',', '.') . "{$promoSuffix})."
         );
 
-        return back()->with('success', "Invoice {$invoice->invoice_number} untuk {$tenant->name} (Rp" . number_format((float) $invoice->final_amount, 0, ',', '.') . ') berhasil diterbitkan!');
+        return back()->with('success', "Invoice {$invoice->invoice_number} untuk {$tenant->name} (Rp" . number_format((float) $invoice->final_amount, 0, ',', '.') . "{$promoSuffix}) berhasil diterbitkan!");
+    }
+
+    public function invoiceReceipt(SubscriptionInvoice $invoice)
+    {
+        $invoice->load(['tenant', 'plan', 'approver', 'promoCode']);
+
+        $bankInfo = [
+            'bank_name' => PlatformSetting::getValue('bank_name', 'BCA / Mandiri / BRI'),
+            'account_number' => PlatformSetting::getValue('bank_account_number', ''),
+            'account_name' => PlatformSetting::getValue('bank_account_name', ''),
+            'support_whatsapp' => PlatformSetting::getValue('support_whatsapp', ''),
+        ];
+
+        return view('billing.receipt', [
+            'invoice' => $invoice,
+            'bankInfo' => $bankInfo,
+            'backUrl' => route('superadmin.invoices'),
+            'backLabel' => 'Kembali ke Daftar Invoice',
+        ]);
     }
 
     public function exportInvoices(Request $request)
@@ -707,7 +755,7 @@ class SuperAdminController extends Controller
             fputcsv($file, ['Total Revenue Lunas (Rp)', number_format((float) $invoices->where('status', 'paid')->sum('base_amount'), 0, ',', '.')]);
             fputcsv($file, []);
 
-            fputcsv($file, ['No. Invoice', 'Tanggal Buat', 'Nama Usaha', 'Paket', 'Siklus', 'Harga Dasar (Rp)', 'Kode Unik', 'Total Tagihan (Rp)', 'Metode', 'Status', 'Tanggal Lunas', 'Referensi']);
+            fputcsv($file, ['No. Invoice', 'Tanggal Buat', 'Nama Usaha', 'Paket', 'Siklus', 'Kode Promo', 'Diskon Promo (Rp)', 'Harga Dasar Bersih (Rp)', 'Kode Unik', 'Total Tagihan (Rp)', 'Metode', 'Status', 'Tanggal Lunas', 'Referensi']);
 
             foreach ($invoices as $inv) {
                 fputcsv($file, [
@@ -716,6 +764,8 @@ class SuperAdminController extends Controller
                     $inv->tenant?->name ?? '-',
                     $inv->plan?->name ?? '-',
                     $inv->billing_cycle,
+                    $inv->promo_code_snapshot ?? '-',
+                    (float) ($inv->discount_amount ?? 0),
                     (float) $inv->base_amount,
                     $inv->unique_code,
                     (float) $inv->final_amount,
@@ -961,6 +1011,10 @@ class SuperAdminController extends Controller
 
     public function storePromo(Request $request)
     {
+        $request->merge([
+            'code' => strtoupper(trim((string) $request->input('code', ''))),
+        ]);
+
         $validated = $request->validate([
             'code' => ['required', 'string', 'max:50', 'alpha_dash', 'unique:promo_codes,code'],
             'name' => ['required', 'string', 'max:120'],
@@ -978,7 +1032,7 @@ class SuperAdminController extends Controller
         }
 
         $promo = PromoCode::create([
-            'code' => strtoupper(trim($validated['code'])),
+            'code' => $validated['code'],
             'name' => $validated['name'],
             'discount_type' => $validated['discount_type'],
             'discount_value' => $validated['discount_value'],
@@ -1004,6 +1058,15 @@ class SuperAdminController extends Controller
 
     public function updatePromo(Request $request, PromoCode $promo)
     {
+        $request->merge([
+            'code' => strtoupper(trim((string) $request->input('code', ''))),
+        ]);
+
+        $expiresRules = ['nullable', 'date'];
+        if ($request->filled('starts_at')) {
+            $expiresRules[] = 'after_or_equal:starts_at';
+        }
+
         $validated = $request->validate([
             'code' => ['required', 'string', 'max:50', 'alpha_dash', \Illuminate\Validation\Rule::unique('promo_codes', 'code')->ignore($promo->id)],
             'name' => ['required', 'string', 'max:120'],
@@ -1013,7 +1076,7 @@ class SuperAdminController extends Controller
             'plan_id' => ['nullable', 'exists:plans,id'],
             'max_uses' => ['nullable', 'integer', 'min:1'],
             'starts_at' => ['nullable', 'date'],
-            'expires_at' => ['nullable', 'date'],
+            'expires_at' => $expiresRules,
         ]);
 
         if ($validated['discount_type'] === 'percent' && (float) $validated['discount_value'] > 100) {
@@ -1021,7 +1084,7 @@ class SuperAdminController extends Controller
         }
 
         $promo->update([
-            'code' => strtoupper(trim($validated['code'])),
+            'code' => $validated['code'],
             'name' => $validated['name'],
             'discount_type' => $validated['discount_type'],
             'discount_value' => $validated['discount_value'],
@@ -1133,7 +1196,7 @@ class SuperAdminController extends Controller
     {
         $query = PlatformAuditLog::with('admin')->latest('id');
 
-        if ($request->filled('category') && in_array($request->category, ['tenant', 'invoice', 'plan', 'promo', 'settings', 'impersonate'], true)) {
+        if ($request->filled('category') && in_array($request->category, ['tenant', 'invoice', 'plan', 'promo', 'settings', 'impersonate', 'system'], true)) {
             $query->where('category', $request->category);
         }
 

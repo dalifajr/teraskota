@@ -1496,4 +1496,157 @@ class SaasMultiTenantTest extends TestCase
             ->assertStatus(403)
             ->assertJson(['feature_locked' => true, 'feature' => 'offline_sync']);
     }
+
+    public function test_round4_portable_dashboard_trends_dynamic_plan_features_invoice_receipt_expiring_filter_and_report_upgrades(): void
+    {
+        $superAdmin = User::where('username', 'superadmin')->firstOrFail();
+        $subService = app(SubscriptionService::class);
+
+        $storeA = $subService->provisionTenant(
+            ['name' => 'Warung Sejahtera R4', 'business_type' => 'Warung Makan / Resto'],
+            ['name' => 'Owner R4', 'username' => 'r4_owner', 'email' => 'r4@test.id', 'password' => 'secret123'],
+            true
+        );
+        $storeB = $subService->provisionTenant(
+            ['name' => 'Toko Tetangga R4', 'business_type' => 'Kedai Minuman / Kopi'],
+            ['name' => 'Owner B4', 'username' => 'b4_owner', 'email' => 'b4@test.id', 'password' => 'secret123'],
+            true
+        );
+
+        // Create a paid transaction & expense for Store A to exercise trend grouping & reports
+        $menuA = Menu::withoutGlobalScope('tenant')->where('tenant_id', $storeA['tenant']->id)->firstOrFail();
+        $this->actingAs($storeA['user'])->post('/transactions', [
+            'transaction_date' => now()->format('Y-m-d'),
+            'transaction_time' => '10:15',
+            'customer_name' => 'Budi R4',
+            'payment_method' => 'tunai',
+            'items' => [['menu_id' => $menuA->id, 'quantity' => 3]],
+        ])->assertRedirect();
+
+        $this->actingAs($storeA['user'])->post('/expenses', [
+            'expense_date' => now()->format('Y-m-d'),
+            'category' => 'Operasional',
+            'description' => 'Gas LPG 3kg',
+            'amount' => 25000,
+            'payment_method' => 'tunai',
+        ])->assertRedirect('/expenses');
+
+        // 1. Portable DB-agnostic Dashboard trends (weekly, monthly, yearly) must return 200 on SQLite
+        foreach (['daily', 'weekly', 'monthly', 'yearly'] as $grp) {
+            $this->actingAs($storeA['user'])->get('/dashboard?group_by=' . $grp)
+                ->assertStatus(200);
+        }
+
+        // 2. Dynamic plan features on /billing & landing page reflect actual hasFeature() flags
+        $basicPlan = Plan::create([
+            'name' => 'Paket Hemat R4',
+            'slug' => 'hemat-r4',
+            'price_monthly' => 25000,
+            'price_yearly' => 250000,
+            'is_active' => true,
+            'sort_order' => 30,
+            'features' => ['offline_sync' => false, 'expenses' => false, 'pdf_export' => false, 'qris_dynamic' => false],
+        ]);
+        $this->actingAs($storeA['user'])->get('/billing')
+            ->assertStatus(200)
+            ->assertSee('Tanpa Mode Offline Auto-Sync')
+            ->assertSee('Tanpa Modul Pengeluaran Kas')
+            ->assertSee('Tanpa Ekspor Laporan PDF');
+
+        // 3. Super Admin: case-insensitive promo code normalization + manual invoice with promo + CSV discount column + receipt
+        $this->actingAs($superAdmin)->post('/superadmin/promos', [
+            'code' => '  r4diskon  ',
+            'name' => 'Promo Round 4',
+            'discount_type' => 'fixed',
+            'discount_value' => 10000,
+            'is_active' => '1',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        // Duplicate with different casing must fail validation cleanly (no 500)
+        $this->actingAs($superAdmin)->post('/superadmin/promos', [
+            'code' => 'R4DISKON',
+            'name' => 'Duplicate Case',
+            'discount_type' => 'fixed',
+            'discount_value' => 5000,
+            'is_active' => '1',
+        ])->assertSessionHasErrors('code');
+
+        $proPlan = Plan::where('slug', 'pro')->firstOrFail();
+        $this->actingAs($superAdmin)->post('/superadmin/invoices', [
+            'tenant_id' => $storeA['tenant']->id,
+            'plan_id' => $proPlan->id,
+            'billing_cycle' => 'monthly',
+            'payment_method' => 'transfer',
+            'promo_code' => 'r4diskon',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $invoiceA = SubscriptionInvoice::where('tenant_id', $storeA['tenant']->id)->latest('id')->firstOrFail();
+        $this->assertEquals('R4DISKON', $invoiceA->promo_code_snapshot);
+        $this->assertEquals(10000.0, (float) $invoiceA->discount_amount);
+
+        $invCsv = $this->actingAs($superAdmin)->get('/superadmin/invoices/export');
+        $invCsv->assertStatus(200);
+        $this->assertStringContainsString('Kode Promo', $invCsv->streamedContent());
+        $this->assertStringContainsString('R4DISKON', $invCsv->streamedContent());
+
+        // 4. Print-ready invoice receipt for Super Admin & Tenant Admin (strict isolation)
+        $this->actingAs($superAdmin)->get('/superadmin/invoices/' . $invoiceA->id . '/receipt')
+            ->assertStatus(200)
+            ->assertSee($invoiceA->invoice_number)
+            ->assertSee('R4DISKON');
+
+        $this->actingAs($storeA['user'])->get('/billing/invoice/' . $invoiceA->id . '/receipt')
+            ->assertStatus(200)
+            ->assertSee($invoiceA->invoice_number);
+
+        $this->actingAs($storeB['user'])->get('/billing/invoice/' . $invoiceA->id . '/receipt')
+            ->assertStatus(403);
+
+        // 5. Super Admin Expiring Soon (<=7 days) tenant filter & System category filter on Audit Trail
+        $subService->assignSubscriptionManually($storeA['tenant'], $proPlan, 'monthly', 3, 'Hampir habis 3 hari');
+        $this->actingAs($superAdmin)->get('/superadmin/tenants?status=expiring')
+            ->assertStatus(200)
+            ->assertSee('Warung Sejahtera R4');
+
+        $this->actingAs($superAdmin)->post('/superadmin/system-update/clear-log')->assertRedirect();
+        $this->actingAs($superAdmin)->get('/superadmin/audit-logs?category=system')
+            ->assertStatus(200)
+            ->assertSee('laravel.log')
+            ->assertSee('Membersihkan file log error server');
+
+        // 6. Reports: reversed custom dates auto-swap, Cashier Shift Breakdown on view & CSV + Expenses in CSV
+        $today = now()->format('Y-m-d');
+        $yesterday = now()->subDay()->format('Y-m-d');
+        $this->actingAs($storeA['user'])->get("/reports?period=custom&start_date={$today}&end_date={$yesterday}")
+            ->assertStatus(200)
+            ->assertSee('Rekap Penjualan')
+            ->assertSee('Owner R4');
+
+        $repCsv = $this->actingAs($storeA['user'])->get('/reports/export');
+        $repCsv->assertStatus(200);
+        $csvBody = $repCsv->streamedContent();
+        $this->assertStringContainsString('REKAP SETOR KAS PER KASIR', $csvBody);
+        $this->assertStringContainsString('RINCIAN PENGELUARAN OPERASIONAL', $csvBody);
+        $this->assertStringContainsString('Gas LPG 3kg', $csvBody);
+
+        // 7. User Management: monthly transaction stats rendered + trim/lowercase username & email
+        $this->actingAs($storeA['user'])->get('/users')
+            ->assertStatus(200)
+            ->assertSee('Aktivitas Bulan Ini')
+            ->assertSee('1 nota');
+
+        $this->actingAs($storeA['user'])->post('/users', [
+            'name' => '  Kasir Rapi  ',
+            'username' => '  KasirR4  ',
+            'email' => '  KasirR4@Test.ID  ',
+            'password' => 'secret123',
+            'role' => 'kasir',
+        ])->assertRedirect('/users')->assertSessionHas('success');
+
+        $this->assertDatabaseHas('users', [
+            'tenant_id' => $storeA['tenant']->id,
+            'username' => 'kasirr4',
+            'email' => 'kasirr4@test.id',
+        ]);
+    }
 }

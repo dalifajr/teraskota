@@ -169,6 +169,30 @@ class BillingController extends Controller
             ->with('success', "Tagihan {$invoice->invoice_number} berhasil dibuat{$promoInfo}. Silakan selesaikan pembayaran sebesar Rp" . number_format((float) $invoice->final_amount, 0, ',', '.') . ' sesuai kode unik.');
     }
 
+    public function invoiceReceipt(SubscriptionInvoice $invoice)
+    {
+        $tenantId = TenantContext::id();
+        if ($tenantId !== null && (int) $invoice->tenant_id !== $tenantId) {
+            abort(403, 'Akses ditolak. Anda tidak dapat membuka kwitansi invoice usaha lain.');
+        }
+
+        $invoice->load(['tenant', 'plan', 'approver', 'promoCode']);
+
+        $bankInfo = [
+            'bank_name' => PlatformSetting::getValue('bank_name', 'BCA / Mandiri / BRI'),
+            'account_number' => PlatformSetting::getValue('bank_account_number', ''),
+            'account_name' => PlatformSetting::getValue('bank_account_name', ''),
+            'support_whatsapp' => PlatformSetting::getValue('support_whatsapp', ''),
+        ];
+
+        return view('billing.receipt', [
+            'invoice' => $invoice,
+            'bankInfo' => $bankInfo,
+            'backUrl' => route('billing.index'),
+            'backLabel' => 'Kembali ke Langganan',
+        ]);
+    }
+
     public function checkInvoiceStatus(SubscriptionInvoice $invoice)
     {
         $tenantId = TenantContext::id();

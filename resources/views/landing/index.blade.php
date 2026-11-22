@@ -350,9 +350,21 @@
                             <ul class="list-unstyled d-grid gap-2 mb-4 small">
                                 <li><i class="fa-solid fa-check text-success me-2"></i>{{ $plan->max_users ? "Hingga {$plan->max_users} akun pengguna (Admin & Kasir)" : 'Akun pengguna tanpa batas' }}</li>
                                 <li><i class="fa-solid fa-check text-success me-2"></i>{{ $plan->max_menus ? "Hingga {$plan->max_menus} menu produk" : 'Jumlah menu produk tanpa batas' }}</li>
-                                <li><i class="fa-solid fa-check text-success me-2"></i>Kasir POS Offline-First, Hold Order &amp; Auto Sync</li>
-                                <li><i class="fa-solid fa-check text-success me-2"></i>Struk Thermal, Kirim Struk WA &amp; PDF nama toko sendiri</li>
-                                <li><i class="fa-solid fa-check text-success me-2"></i>Pengeluaran Kas, Estimasi Kas Laci &amp; Laba Bersih</li>
+                                @if($plan->hasFeature('offline_sync'))
+                                    <li><i class="fa-solid fa-check text-success me-2"></i>Kasir POS Offline-First, Hold Order &amp; Auto Sync</li>
+                                @else
+                                    <li class="text-muted"><i class="fa-solid fa-xmark text-secondary me-2"></i>Kasir POS Offline-First &amp; Auto Sync</li>
+                                @endif
+                                @if($plan->hasFeature('pdf_export'))
+                                    <li><i class="fa-solid fa-check text-success me-2"></i>Struk Thermal, Kirim Struk WA &amp; Ekspor Laporan PDF</li>
+                                @else
+                                    <li class="text-muted"><i class="fa-solid fa-xmark text-secondary me-2"></i>Ekspor Laporan PDF Resmi</li>
+                                @endif
+                                @if($plan->hasFeature('expenses'))
+                                    <li><i class="fa-solid fa-check text-success me-2"></i>Pengeluaran Kas, Estimasi Kas Laci &amp; Laba Bersih</li>
+                                @else
+                                    <li class="text-muted"><i class="fa-solid fa-xmark text-secondary me-2"></i>Modul Pengeluaran Kas &amp; Laba Bersih</li>
+                                @endif
                                 @if($plan->hasFeature('qris_dynamic'))
                                     <li class="fw-semibold text-success"><i class="fa-solid fa-star text-warning me-2"></i>QRIS Dinamis + Auto-Verify Android Listener</li>
                                 @else

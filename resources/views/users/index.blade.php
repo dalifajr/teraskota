@@ -92,12 +92,18 @@
                         <th>Username</th>
                         <th>Email</th>
                         <th>Peran (Role)</th>
+                        <th>Aktivitas Bulan Ini</th>
                         <th>Dibuat Tanggal</th>
                         <th class="text-end" style="width: 72px;">Aksi</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse($users as $index => $u)
+                        @php
+                            $uStat = ($userStats ?? collect())->get($u->id);
+                            $uTxCount = (int) ($uStat->tx_count ?? 0);
+                            $uSales = (float) ($uStat->total_sales ?? 0);
+                        @endphp
                         <tr>
                             <td>{{ $index + 1 }}</td>
                             <td>
@@ -126,6 +132,14 @@
                                     <span class="badge bg-success px-3 py-1 rounded-pill">
                                         <i class="fa-solid fa-cash-register me-1"></i> Kasir POS
                                     </span>
+                                @endif
+                            </td>
+                            <td style="font-variant-numeric: tabular-nums;">
+                                @if($uTxCount > 0)
+                                    <div class="fw-semibold text-dark small">{{ number_format($uTxCount, 0, ',', '.') }} nota</div>
+                                    <small class="text-success fw-semibold">Rp{{ number_format($uSales, 0, ',', '.') }}</small>
+                                @else
+                                    <span class="text-muted small">Belum ada transaksi</span>
                                 @endif
                             </td>
                             <td>{{ $u->created_at->format('d M Y') }}</td>
@@ -165,7 +179,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="text-center py-4 text-muted">Belum ada pengguna terdaftar</td>
+                            <td colspan="8" class="text-center py-4 text-muted">Belum ada pengguna terdaftar</td>
                         </tr>
                     @endforelse
                 </tbody>
@@ -208,7 +222,15 @@
                     </div>
                     <div class="mb-0">
                         <label class="form-label fw-semibold small">Kata Sandi Baru (Kosongkan jika tidak diubah)</label>
-                        <input type="password" name="password" class="form-control" placeholder="Minimal 6 karakter...">
+                        <div class="input-group">
+                            <input type="password" name="password" id="editUserPwd{{ $u->id }}" class="form-control" placeholder="Minimal 6 karakter..." autocomplete="new-password">
+                            <button type="button" class="btn btn-outline-secondary js-gen-pwd" data-target="editUserPwd{{ $u->id }}" title="Buat sandi acak kuat">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i>
+                            </button>
+                            <button type="button" class="btn btn-outline-secondary js-toggle-pwd" data-target="editUserPwd{{ $u->id }}" title="Lihat / Sembunyikan">
+                                <i class="fa-solid fa-eye"></i>
+                            </button>
+                        </div>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -255,7 +277,16 @@
                     </div>
                     <div class="mb-0">
                         <label class="form-label fw-semibold small">Kata Sandi</label>
-                        <input type="password" name="password" class="form-control" placeholder="Minimal 6 karakter..." required>
+                        <div class="input-group">
+                            <input type="password" name="password" id="addUserPwd" class="form-control" placeholder="Minimal 6 karakter..." autocomplete="new-password" required>
+                            <button type="button" class="btn btn-outline-secondary js-gen-pwd" data-target="addUserPwd" title="Buat sandi acak kuat">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i>
+                            </button>
+                            <button type="button" class="btn btn-outline-secondary js-toggle-pwd" data-target="addUserPwd" title="Lihat / Sembunyikan">
+                                <i class="fa-solid fa-eye"></i>
+                            </button>
+                        </div>
+                        <small class="text-muted">Klik ikon tongkat untuk membuat sandi acak aman secara otomatis.</small>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -266,4 +297,49 @@
         </div>
     </div>
 </div>
+@endsection
+
+@section('scripts')
+<script>
+    (function () {
+        function generateSecurePassword(length) {
+            const charset = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#';
+            const arr = new Uint32Array(length);
+            if (window.crypto && window.crypto.getRandomValues) {
+                window.crypto.getRandomValues(arr);
+            } else {
+                for (let i = 0; i < length; i++) arr[i] = Math.floor(Math.random() * 100000);
+            }
+            let out = '';
+            for (let i = 0; i < length; i++) {
+                out += charset[arr[i] % charset.length];
+            }
+            return out;
+        }
+
+        document.querySelectorAll('.js-gen-pwd').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const input = document.getElementById(btn.getAttribute('data-target'));
+                if (!input) return;
+                input.value = generateSecurePassword(10);
+                input.type = 'text';
+                input.focus();
+                input.select();
+            });
+        });
+
+        document.querySelectorAll('.js-toggle-pwd').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const input = document.getElementById(btn.getAttribute('data-target'));
+                if (!input) return;
+                const isPwd = input.type === 'password';
+                input.type = isPwd ? 'text' : 'password';
+                const icon = btn.querySelector('i');
+                if (icon) {
+                    icon.className = isPwd ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
+                }
+            });
+        });
+    })();
+</script>
 @endsection

@@ -148,6 +148,12 @@
                                             <i class="fa-solid fa-bars"></i>
                                         </button>
                                         <ul class="dropdown-menu dropdown-menu-end kl-action-menu">
+                                            <li>
+                                                <a href="{{ route('superadmin.invoices.receipt', $inv->id) }}" target="_blank" class="dropdown-item">
+                                                    <i class="fa-solid fa-print text-primary"></i>
+                                                    <span>Cetak / Lihat Kwitansi</span>
+                                                </a>
+                                            </li>
                                             @if($invPhone !== '')
                                                 <li>
                                                     <a href="https://wa.me/{{ $invPhone }}?text={{ urlencode($waBillText) }}" target="_blank" rel="noopener noreferrer" class="dropdown-item">
@@ -155,8 +161,8 @@
                                                         <span>Kirim Pengingat WA</span>
                                                     </a>
                                                 </li>
-                                                <li><hr class="dropdown-divider"></li>
                                             @endif
+                                            <li><hr class="dropdown-divider"></li>
                                             <li>
                                                 <form action="{{ route('superadmin.invoices.cancel', $inv->id) }}" method="POST" class="m-0" data-confirm="Batalkan invoice {{ $inv->invoice_number }}?">
                                                     @csrf
@@ -170,7 +176,9 @@
                                     </div>
                                 </div>
                             @else
-                                <span class="text-muted">—</span>
+                                <a href="{{ route('superadmin.invoices.receipt', $inv->id) }}" target="_blank" class="btn btn-sm btn-outline-secondary px-2 py-1" title="Cetak / Lihat Kwitansi">
+                                    <i class="fa-solid fa-print me-1"></i>Kwitansi
+                                </a>
                             @endif
                         </td>
                     </tr>
@@ -227,6 +235,10 @@
                             <option value="transfer">Transfer Bank</option>
                         </select>
                     </div>
+                </div>
+                <div class="mt-3">
+                    <label class="form-label small fw-semibold">Kode Promo <span class="text-muted fw-normal">(Opsional)</span></label>
+                    <input type="text" name="promo_code" class="form-control text-uppercase font-monospace" placeholder="cth: HEMAT20" maxlength="50">
                 </div>
                 <div class="alert alert-info small mt-3 mb-0 py-2">
                     <i class="fa-solid fa-circle-info me-1"></i>Kode unik 3 digit akan dibuat otomatis. Tagihan langsung muncul di akun usaha dan siap dikirim lewat tombol <strong>WA</strong>.

@@ -137,100 +137,50 @@ class DashboardController extends Controller
         }
 
         // Group transactions for trend chart
-        $trendData = [];
-        if ($groupBy === 'daily') {
-            $trendQuery = Transaction::paid()
-                ->whereDate('transaction_date', '>=', $startStr)
-                ->whereDate('transaction_date', '<=', $endStr)
-                ->select(
-                    DB::raw('DATE(transaction_date) as date_label'),
-                    DB::raw('SUM(total_sales) as sales'),
-                    DB::raw('SUM(total_profit) as profit'),
-                    DB::raw('SUM(total_quantity) as quantity')
-                )
-                ->groupBy('date_label')
-                ->orderBy('date_label', 'asc')
-                ->get();
-            
-            foreach ($trendQuery as $row) {
-                $trendData[] = [
-                    'label' => Carbon::parse($row->date_label)->translatedFormat('d M Y'),
-                    'sales' => (float) $row->sales,
-                    'profit' => (float) $row->profit,
-                    'quantity' => (int) $row->quantity,
+        // DB-agnostic trend grouping (safe across MySQL, MariaDB, and SQLite)
+        $trendRows = Transaction::paid()
+            ->whereDate('transaction_date', '>=', $startStr)
+            ->whereDate('transaction_date', '<=', $endStr)
+            ->orderBy('transaction_date', 'asc')
+            ->get(['transaction_date', 'total_sales', 'total_profit', 'total_quantity']);
+
+        $trendBuckets = [];
+        foreach ($trendRows as $row) {
+            $dt = $row->transaction_date instanceof Carbon
+                ? $row->transaction_date
+                : Carbon::parse($row->transaction_date);
+
+            if ($groupBy === 'daily') {
+                $key = $dt->format('Y-m-d');
+                $label = $dt->translatedFormat('d M Y');
+            } elseif ($groupBy === 'weekly') {
+                $isoYear = $dt->isoWeekYear();
+                $isoWeek = $dt->isoWeek();
+                $key = sprintf('%04d-W%02d', $isoYear, $isoWeek);
+                $label = "W-{$isoWeek} {$isoYear}";
+            } elseif ($groupBy === 'monthly') {
+                $key = $dt->format('Y-m');
+                $label = $dt->copy()->startOfMonth()->translatedFormat('F Y');
+            } else {
+                $key = $dt->format('Y');
+                $label = $key;
+            }
+
+            if (!isset($trendBuckets[$key])) {
+                $trendBuckets[$key] = [
+                    'label' => $label,
+                    'sales' => 0.0,
+                    'profit' => 0.0,
+                    'quantity' => 0,
                 ];
             }
-        } elseif ($groupBy === 'weekly') {
-            $trendQuery = Transaction::paid()
-                ->whereDate('transaction_date', '>=', $startStr)
-                ->whereDate('transaction_date', '<=', $endStr)
-                ->select(
-                    DB::raw('YEAR(transaction_date) as yr'),
-                    DB::raw('WEEK(transaction_date) as wk'),
-                    DB::raw('SUM(total_sales) as sales'),
-                    DB::raw('SUM(total_profit) as profit'),
-                    DB::raw('SUM(total_quantity) as quantity')
-                )
-                ->groupBy('yr', 'wk')
-                ->orderBy('yr', 'asc')
-                ->orderBy('wk', 'asc')
-                ->get();
-            
-            foreach ($trendQuery as $row) {
-                $trendData[] = [
-                    'label' => 'W-' . $row->wk . ' ' . $row->yr,
-                    'sales' => (float) $row->sales,
-                    'profit' => (float) $row->profit,
-                    'quantity' => (int) $row->quantity,
-                ];
-            }
-        } elseif ($groupBy === 'monthly') {
-            $trendQuery = Transaction::paid()
-                ->whereDate('transaction_date', '>=', $startStr)
-                ->whereDate('transaction_date', '<=', $endStr)
-                ->select(
-                    DB::raw('YEAR(transaction_date) as yr'),
-                    DB::raw('MONTH(transaction_date) as mth'),
-                    DB::raw('SUM(total_sales) as sales'),
-                    DB::raw('SUM(total_profit) as profit'),
-                    DB::raw('SUM(total_quantity) as quantity')
-                )
-                ->groupBy('yr', 'mth')
-                ->orderBy('yr', 'asc')
-                ->orderBy('mth', 'asc')
-                ->get();
-            
-            foreach ($trendQuery as $row) {
-                $trendData[] = [
-                    'label' => Carbon::createFromDate($row->yr, $row->mth, 1)->translatedFormat('F Y'),
-                    'sales' => (float) $row->sales,
-                    'profit' => (float) $row->profit,
-                    'quantity' => (int) $row->quantity,
-                ];
-            }
-        } else { // yearly
-            $trendQuery = Transaction::paid()
-                ->whereDate('transaction_date', '>=', $startStr)
-                ->whereDate('transaction_date', '<=', $endStr)
-                ->select(
-                    DB::raw('YEAR(transaction_date) as yr'),
-                    DB::raw('SUM(total_sales) as sales'),
-                    DB::raw('SUM(total_profit) as profit'),
-                    DB::raw('SUM(total_quantity) as quantity')
-                )
-                ->groupBy('yr')
-                ->orderBy('yr', 'asc')
-                ->get();
-            
-            foreach ($trendQuery as $row) {
-                $trendData[] = [
-                    'label' => (string) $row->yr,
-                    'sales' => (float) $row->sales,
-                    'profit' => (float) $row->profit,
-                    'quantity' => (int) $row->quantity,
-                ];
-            }
+
+            $trendBuckets[$key]['sales'] += (float) $row->total_sales;
+            $trendBuckets[$key]['profit'] += (float) $row->total_profit;
+            $trendBuckets[$key]['quantity'] += (int) $row->total_quantity;
         }
+        ksort($trendBuckets);
+        $trendData = array_values($trendBuckets);
 
         // Top 10 Best Sellers
         $topMenus = TransactionDetail::whereHas('transaction', function ($q) use ($startStr, $endStr) {

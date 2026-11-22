@@ -14,7 +14,7 @@
             <h6 class="fw-bold m-0 me-1"><i class="fa-solid fa-clipboard-list text-primary me-2"></i>Riwayat Tindakan Super Admin</h6>
             @php $curCat = request('category', ''); @endphp
             <div class="btn-group btn-group-sm" role="group" aria-label="Filter Kategori Audit">
-                @foreach(['' => 'Semua', 'tenant' => 'Tenant', 'invoice' => 'Invoice', 'plan' => 'Paket', 'promo' => 'Promo', 'settings' => 'Pengaturan', 'impersonate' => 'Impersonate'] as $catVal => $catLbl)
+                @foreach(['' => 'Semua', 'tenant' => 'Tenant', 'invoice' => 'Invoice', 'plan' => 'Paket', 'promo' => 'Promo', 'settings' => 'Pengaturan', 'impersonate' => 'Impersonate', 'system' => 'Sistem'] as $catVal => $catLbl)
                     <a href="{{ route('superadmin.audit-logs', array_filter(['category' => $catVal, 'search' => request('search')])) }}"
                        class="btn {{ $curCat === $catVal ? 'btn-dark' : 'btn-outline-secondary' }}">
                         {{ $catLbl }}
@@ -56,6 +56,7 @@
                             'plan' => 'bg-info text-dark',
                             'promo' => 'bg-dark text-warning',
                             'impersonate' => 'bg-warning text-dark',
+                            'system' => 'bg-danger',
                             default => 'bg-secondary',
                         };
                     @endphp

@@ -14,11 +14,12 @@
             <h6 class="fw-bold m-0 me-2"><i class="fa-solid fa-store text-success me-2"></i>Seluruh Usaha Terdaftar</h6>
             @php $currentStatusFilter = request('status', ''); @endphp
             <div class="btn-group btn-group-sm" role="group" aria-label="Filter Status Langganan">
-                <a href="{{ route('superadmin.tenants', array_filter(['search' => request('search')])) }}" class="btn {{ $currentStatusFilter === '' ? 'btn-dark' : 'btn-outline-secondary' }}">Semua</a>
-                <a href="{{ route('superadmin.tenants', array_filter(['status' => 'active', 'search' => request('search')])) }}" class="btn {{ $currentStatusFilter === 'active' ? 'btn-success' : 'btn-outline-success' }}">Aktif</a>
-                <a href="{{ route('superadmin.tenants', array_filter(['status' => 'trial', 'search' => request('search')])) }}" class="btn {{ $currentStatusFilter === 'trial' ? 'btn-info text-dark fw-semibold' : 'btn-outline-info text-dark' }}">Trial</a>
-                <a href="{{ route('superadmin.tenants', array_filter(['status' => 'grace', 'search' => request('search')])) }}" class="btn {{ $currentStatusFilter === 'grace' ? 'btn-warning text-dark fw-semibold' : 'btn-outline-warning text-dark' }}">Grace</a>
-                <a href="{{ route('superadmin.tenants', array_filter(['status' => 'expired', 'search' => request('search')])) }}" class="btn {{ $currentStatusFilter === 'expired' ? 'btn-danger' : 'btn-outline-danger' }}">Expired</a>
+                <a href="{{ route('superadmin.tenants', array_filter(['search' => request('search'), 'plan_id' => request('plan_id')])) }}" class="btn {{ $currentStatusFilter === '' ? 'btn-dark' : 'btn-outline-secondary' }}">Semua</a>
+                <a href="{{ route('superadmin.tenants', array_filter(['status' => 'active', 'search' => request('search'), 'plan_id' => request('plan_id')])) }}" class="btn {{ $currentStatusFilter === 'active' ? 'btn-success' : 'btn-outline-success' }}">Aktif</a>
+                <a href="{{ route('superadmin.tenants', array_filter(['status' => 'expiring', 'search' => request('search'), 'plan_id' => request('plan_id')])) }}" class="btn {{ $currentStatusFilter === 'expiring' ? 'btn-warning text-dark fw-semibold' : 'btn-outline-warning text-dark' }}" title="Usaha aktif/trial yang habis dalam ≤7 hari">Segera Habis</a>
+                <a href="{{ route('superadmin.tenants', array_filter(['status' => 'trial', 'search' => request('search'), 'plan_id' => request('plan_id')])) }}" class="btn {{ $currentStatusFilter === 'trial' ? 'btn-info text-dark fw-semibold' : 'btn-outline-info text-dark' }}">Trial</a>
+                <a href="{{ route('superadmin.tenants', array_filter(['status' => 'grace', 'search' => request('search'), 'plan_id' => request('plan_id')])) }}" class="btn {{ $currentStatusFilter === 'grace' ? 'btn-secondary fw-semibold' : 'btn-outline-secondary' }}">Grace</a>
+                <a href="{{ route('superadmin.tenants', array_filter(['status' => 'expired', 'search' => request('search'), 'plan_id' => request('plan_id')])) }}" class="btn {{ $currentStatusFilter === 'expired' ? 'btn-danger' : 'btn-outline-danger' }}">Expired</a>
             </div>
         </div>
         <div class="d-flex flex-wrap gap-2">
@@ -97,7 +98,13 @@
                         <td>
                             <div class="fw-semibold">{{ $tenant->is_lifetime ? 'VIP Lifetime (Pro)' : ($tenant->currentPlan()?->name ?? '-') }}</div>
                             @if($tenant->activeSubscription?->ends_at && !$tenant->is_lifetime)
+                                @php
+                                    $daysLeft = (int) now()->startOfDay()->diffInDays($tenant->activeSubscription->ends_at->copy()->startOfDay(), false);
+                                @endphp
                                 <small class="text-muted">s/d {{ $tenant->activeSubscription->ends_at->translatedFormat('d M Y') }}</small>
+                                @if($daysLeft >= 0 && $daysLeft <= 7)
+                                    <span class="badge bg-warning text-dark ms-1" style="font-size: 0.65rem;">{{ $daysLeft === 0 ? 'Hari Ini' : "H-{$daysLeft}" }}</span>
+                                @endif
                             @endif
                         </td>
                         <td>

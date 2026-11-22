@@ -30,8 +30,8 @@ class ReportController extends Controller
             'categories' => $categories,
             'menus' => $menus,
             'period' => $request->get('period', 'this_month'),
-            'start_date' => $request->get('start_date', Carbon::now()->startOfMonth()->format('Y-m-d')),
-            'end_date' => $request->get('end_date', Carbon::now()->endOfMonth()->format('Y-m-d')),
+            'start_date' => $reportData['start_date'],
+            'end_date' => $reportData['end_date'],
             'category_id' => $request->get('category_id'),
             'menu_id' => $request->get('menu_id'),
         ]));
@@ -131,6 +131,41 @@ class ReportController extends Controller
                     $item->total_estimated_cost
                 ]);
             }
+
+            if (!empty($data['cashier_breakdown'])) {
+                fputcsv($file, []);
+                fputcsv($file, ['REKAP SETOR KAS PER KASIR / ADMIN']);
+                fputcsv($file, ['No', 'Nama Kasir/Admin', 'Peran', 'Jumlah Nota', 'Omzet Tunai (Rp)', 'Omzet QRIS (Rp)', 'Total Omzet (Rp)']);
+                $cNo = 1;
+                foreach ($data['cashier_breakdown'] as $cb) {
+                    fputcsv($file, [
+                        $cNo++,
+                        $cb['name'],
+                        strtoupper($cb['role']),
+                        $cb['tx_count'],
+                        $cb['cash_sales'],
+                        $cb['qris_sales'],
+                        $cb['total_sales'],
+                    ]);
+                }
+            }
+
+            if (!empty($data['expenses_list']) && count($data['expenses_list']) > 0) {
+                fputcsv($file, []);
+                fputcsv($file, ['RINCIAN PENGELUARAN OPERASIONAL']);
+                fputcsv($file, ['No', 'Tanggal', 'Kategori', 'Keterangan', 'Sumber Dana', 'Nominal (Rp)']);
+                $eNo = 1;
+                foreach ($data['expenses_list'] as $exp) {
+                    fputcsv($file, [
+                        $eNo++,
+                        $exp->expense_date?->format('Y-m-d') ?? '-',
+                        $exp->category,
+                        $exp->description,
+                        strtoupper($exp->payment_method ?? 'tunai'),
+                        (float) $exp->amount,
+                    ]);
+                }
+            }
             
             fclose($file);
         };
@@ -168,6 +203,9 @@ class ReportController extends Controller
             case 'custom':
                 $startDate = Carbon::parse($request->get('start_date', Carbon::today()->format('Y-m-d')));
                 $endDate = Carbon::parse($request->get('end_date', Carbon::today()->format('Y-m-d')));
+                if ($startDate->gt($endDate)) {
+                    [$startDate, $endDate] = [$endDate, $startDate];
+                }
                 break;
             default:
                 $startDate = Carbon::now()->startOfMonth();
@@ -272,28 +310,65 @@ class ReportController extends Controller
             $dateRangeLabel = $startDate->translatedFormat('d F Y') . ' - ' . $endDate->translatedFormat('d F Y');
         }
 
-        // Payment method breakdown for period
+        // Payment method breakdown, Peak Hours & Cashier Shift Breakdown (synchronized with item filters when active)
         $periodTxBase = Transaction::paid()
             ->whereDate('transaction_date', '>=', $startStr)
             ->whereDate('transaction_date', '<=', $endStr);
-        $cashSales = (float) (clone $periodTxBase)->where('payment_method', 'tunai')->sum('total_sales');
-        $cashCount = (int) (clone $periodTxBase)->where('payment_method', 'tunai')->count();
-        $qrisSales = (float) (clone $periodTxBase)->where('payment_method', 'qris')->sum('total_sales');
-        $qrisCount = (int) (clone $periodTxBase)->where('payment_method', 'qris')->count();
+
+        if ($hasItemFilter) {
+            $filteredTxIds = (clone $detailsQuery)->distinct()->pluck('transaction_id')->all();
+            $periodTxBase->whereIn('id', $filteredTxIds ?: [-1]);
+
+            $cashSales = (float) (clone $detailsQuery)->whereHas('transaction', fn($q) => $q->where('payment_method', 'tunai'))->sum('subtotal');
+            $cashCount = (int) (clone $detailsQuery)->whereHas('transaction', fn($q) => $q->where('payment_method', 'tunai'))->distinct('transaction_id')->count('transaction_id');
+            $qrisSales = (float) (clone $detailsQuery)->whereHas('transaction', fn($q) => $q->where('payment_method', 'qris'))->sum('subtotal');
+            $qrisCount = (int) (clone $detailsQuery)->whereHas('transaction', fn($q) => $q->where('payment_method', 'qris'))->distinct('transaction_id')->count('transaction_id');
+        } else {
+            $cashSales = (float) (clone $periodTxBase)->where('payment_method', 'tunai')->sum('total_sales');
+            $cashCount = (int) (clone $periodTxBase)->where('payment_method', 'tunai')->count();
+            $qrisSales = (float) (clone $periodTxBase)->where('payment_method', 'qris')->sum('total_sales');
+            $qrisCount = (int) (clone $periodTxBase)->where('payment_method', 'qris')->count();
+        }
 
         // Portable Peak Hours (Hourly Distribution 00..23) - safe on MySQL & SQLite
         $hourlyBuckets = [];
         for ($h = 0; $h < 24; $h++) {
             $hourlyBuckets[$h] = ['hour' => sprintf('%02d:00', $h), 'count' => 0, 'sales' => 0.0];
         }
-        $periodTxsForHours = (clone $periodTxBase)->get(['transaction_time', 'total_sales']);
-        foreach ($periodTxsForHours as $ptx) {
+        $periodTxsForMetrics = (clone $periodTxBase)
+            ->with('admin:id,name,role')
+            ->get(['id', 'created_by', 'transaction_time', 'payment_method', 'total_sales']);
+
+        $cashierMap = [];
+        foreach ($periodTxsForMetrics as $ptx) {
             $hourInt = (int) substr((string) ($ptx->transaction_time ?? '00:00'), 0, 2);
             if ($hourInt >= 0 && $hourInt <= 23) {
                 $hourlyBuckets[$hourInt]['count']++;
                 $hourlyBuckets[$hourInt]['sales'] += (float) $ptx->total_sales;
             }
+
+            $uid = $ptx->created_by ?? 0;
+            if (!isset($cashierMap[$uid])) {
+                $cashierMap[$uid] = [
+                    'name' => $ptx->admin?->name ?? 'System / Kasir',
+                    'role' => $ptx->admin?->role ?? 'kasir',
+                    'tx_count' => 0,
+                    'cash_sales' => 0.0,
+                    'qris_sales' => 0.0,
+                    'total_sales' => 0.0,
+                ];
+            }
+            $cashierMap[$uid]['tx_count']++;
+            $txAmt = (float) $ptx->total_sales;
+            if (($ptx->payment_method ?? 'tunai') === 'qris') {
+                $cashierMap[$uid]['qris_sales'] += $txAmt;
+            } else {
+                $cashierMap[$uid]['cash_sales'] += $txAmt;
+            }
+            $cashierMap[$uid]['total_sales'] += $txAmt;
         }
+        usort($cashierMap, fn($a, $b) => $b['total_sales'] <=> $a['total_sales']);
+        $cashierBreakdown = array_values($cashierMap);
 
         $peakHourLabel = '-';
         $peakHourCount = 0;
@@ -324,6 +399,7 @@ class ReportController extends Controller
             'hourly_stats' => array_values($hourlyBuckets),
             'peak_hour_label' => $peakHourLabel,
             'peak_hour_count' => $peakHourCount,
+            'cashier_breakdown' => $cashierBreakdown,
             'average_sales_per_day' => $averageSalesPerDay,
             'best_seller' => $bestSeller ? $bestSeller->menu_name_snapshot . ' (' . $bestSeller->qty . ' pcs)' : '-',
             'least_seller' => $leastSeller ? $leastSeller->menu_name_snapshot . ' (' . $leastSeller->qty . ' pcs)' : '-',
