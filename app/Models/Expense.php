@@ -51,9 +51,8 @@ class Expense extends Model
         $prefix = "EXP-{$formattedDate}-";
 
         $latest = static::withTrashed()
-            ->whereDate('expense_date', $date)
             ->where('expense_number', 'like', "{$prefix}%")
-            ->orderBy('expense_number', 'desc')
+            ->orderByRaw('LENGTH(expense_number) DESC, expense_number DESC')
             ->lockForUpdate()
             ->first();
 

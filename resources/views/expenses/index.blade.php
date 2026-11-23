@@ -87,6 +87,9 @@
 <!-- Compact Search & Collapsible Filter Toolbar -->
 <div class="kl-filter-toolbar p-3 mb-4">
     <form action="{{ route('expenses.index') }}" method="GET">
+        @if(!empty($showingTrash))
+            <input type="hidden" name="trash" value="1">
+        @endif
         <div class="d-flex flex-wrap align-items-center gap-2">
             <div class="input-group input-group-sm flex-grow-1" style="min-width: 220px;">
                 <span class="input-group-text bg-light border-end-0 text-muted"><i class="fa-solid fa-magnifying-glass"></i></span>
@@ -155,14 +158,33 @@
 <!-- Expenses Table -->
 <div class="card premium-card">
     <div class="premium-header d-flex justify-content-between align-items-center flex-wrap gap-2">
-        <h5 class="m-0 fw-semibold text-dark"><i class="fa-solid fa-wallet text-danger me-2"></i> Daftar Pengeluaran Operasional</h5>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <h5 class="m-0 fw-semibold text-dark">
+                @if(!empty($showingTrash))
+                    <i class="fa-solid fa-trash-can-arrow-up text-warning me-2"></i> Kotak Sampah Pengeluaran
+                @else
+                    <i class="fa-solid fa-wallet text-danger me-2"></i> Daftar Pengeluaran Operasional
+                @endif
+            </h5>
+            @if(!empty($showingTrash))
+                <a href="{{ route('expenses.index') }}" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
+                    <i class="fa-solid fa-arrow-left me-1"></i>Kembali ke Aktif
+                </a>
+            @elseif(($trashCount ?? 0) > 0)
+                <a href="{{ route('expenses.index', ['trash' => 1]) }}" class="btn btn-sm btn-outline-warning text-dark rounded-pill px-3">
+                    <i class="fa-solid fa-trash-can me-1"></i>Sampah <span class="badge bg-warning text-dark ms-1">{{ $trashCount }}</span>
+                </a>
+            @endif
+        </div>
         <div class="d-flex gap-2">
-            <a href="{{ route('expenses.export', request()->query()) }}" class="btn btn-outline-dark btn-sm">
-                <i class="fa-solid fa-file-csv me-1"></i> Export CSV
-            </a>
-            <button type="button" class="btn btn-primary-green btn-sm shadow-sm" data-bs-toggle="modal" data-bs-target="#createExpenseModal">
-                <i class="fa-solid fa-plus me-1"></i> Catat Pengeluaran Baru
-            </button>
+            @if(empty($showingTrash))
+                <a href="{{ route('expenses.export', request()->query()) }}" class="btn btn-outline-dark btn-sm">
+                    <i class="fa-solid fa-file-csv me-1"></i> Export CSV
+                </a>
+                <button type="button" class="btn btn-primary-green btn-sm shadow-sm" data-bs-toggle="modal" data-bs-target="#createExpenseModal">
+                    <i class="fa-solid fa-plus me-1"></i> Catat Pengeluaran Baru
+                </button>
+            @endif
         </div>
     </div>
     <div class="card-body p-4">
@@ -201,6 +223,14 @@
                                 <td class="text-end fw-bold text-danger">Rp{{ number_format($exp->amount, 0, ',', '.') }}</td>
                                 <td><span class="small fw-semibold">{{ $exp->creator->name ?? 'Admin' }}</span></td>
                                 <td class="text-end">
+                                    @if(!empty($showingTrash))
+                                        <form action="{{ route('expenses.restore', $exp->id) }}" method="POST" class="d-inline" data-confirm="Pulihkan catatan pengeluaran {{ $exp->expense_number }} kembali ke daftar aktif?">
+                                            @csrf
+                                            <button type="submit" class="btn btn-sm btn-success fw-semibold py-1 px-2">
+                                                <i class="fa-solid fa-rotate-left me-1"></i>Pulihkan
+                                            </button>
+                                        </form>
+                                    @else
                                     <div class="dropdown kl-action-dropdown d-inline-block">
                                         <button type="button" class="btn kl-action-btn" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Menu Aksi {{ $exp->expense_number }}" title="Menu Aksi">
                                             <i class="fa-solid fa-bars"></i>
@@ -235,6 +265,7 @@
                                             </li>
                                         </ul>
                                     </div>
+                                    @endif
                                 </td>
                             </tr>
                         @endforeach

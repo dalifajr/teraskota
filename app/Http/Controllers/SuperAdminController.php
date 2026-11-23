@@ -62,19 +62,45 @@ class SuperAdminController extends Controller
             return false;
         })->sortBy(fn($t) => $t->daysRemaining() ?? 999)->take(8)->values();
 
-        // Estimate Monthly Recurring Revenue (MRR) from active paid non-lifetime subscriptions
+        // Estimate Monthly Recurring Revenue (MRR) & Breakdown per Plan from active/trial/lifetime tenants
         $mrr = 0.0;
+        $planBreakdownMap = [];
         foreach ($tenants as $t) {
-            if ($t->is_lifetime || $t->subscriptionState() !== 'active') {
+            $tState = $t->subscriptionState();
+            $planLabel = $t->is_lifetime
+                ? 'VIP Lifetime (Pro)'
+                : ($t->currentPlan()?->name ?? 'Tanpa Paket');
+
+            if (!isset($planBreakdownMap[$planLabel])) {
+                $planBreakdownMap[$planLabel] = [
+                    'name' => $planLabel,
+                    'tenant_count' => 0,
+                    'paid_count' => 0,
+                    'mrr' => 0.0,
+                ];
+            }
+            $planBreakdownMap[$planLabel]['tenant_count']++;
+
+            if ($t->is_lifetime || $tState !== 'active') {
                 continue;
             }
             $sub = $t->activeSubscription;
             if ($sub && $sub->plan) {
-                $mrr += $sub->billing_cycle === 'yearly'
+                $contrib = $sub->billing_cycle === 'yearly'
                     ? ((float) $sub->plan->price_yearly / 12)
                     : (float) $sub->plan->price_monthly;
+                $mrr += $contrib;
+                $planBreakdownMap[$planLabel]['paid_count']++;
+                $planBreakdownMap[$planLabel]['mrr'] += $contrib;
             }
         }
+        $planBreakdown = collect(array_values($planBreakdownMap))
+            ->map(function ($row) use ($totalTenants) {
+                $row['share_pct'] = $totalTenants > 0 ? round(($row['tenant_count'] / $totalTenants) * 100, 1) : 0.0;
+                return (object) $row;
+            })
+            ->sortByDesc(fn($r) => ($r->mrr * 100000) + $r->tenant_count)
+            ->values();
 
         // Advanced SaaS Health Metrics
         $conversionRatePct = $nonLifetimeTenants > 0
@@ -158,6 +184,7 @@ class SuperAdminController extends Controller
             'expiredTenants',
             'expiringSoonTenants',
             'topActiveTenants',
+            'planBreakdown',
             'monthlyTrend',
             'mrr',
             'conversionRatePct',
@@ -241,11 +268,17 @@ class SuperAdminController extends Controller
         ])->withCount(['users', 'menus', 'transactions']);
 
         if ($request->filled('search')) {
-            $s = $request->search;
+            $s = trim((string) $request->search);
             $query->where(function ($q) use ($s) {
                 $q->where('name', 'like', "%{$s}%")
                   ->orWhere('slug', 'like', "%{$s}%")
-                  ->orWhere('business_type', 'like', "%{$s}%");
+                  ->orWhere('business_type', 'like', "%{$s}%")
+                  ->orWhere('phone', 'like', "%{$s}%")
+                  ->orWhereHas('users', function ($uq) use ($s) {
+                      $uq->where('name', 'like', "%{$s}%")
+                         ->orWhere('username', 'like', "%{$s}%")
+                         ->orWhere('email', 'like', "%{$s}%");
+                  });
             });
         }
 
@@ -323,6 +356,13 @@ class SuperAdminController extends Controller
 
     public function storeTenant(Request $request)
     {
+        $request->merge([
+            'store_name' => trim((string) $request->input('store_name', '')),
+            'owner_name' => trim((string) $request->input('owner_name', '')),
+            'username' => strtolower(trim((string) $request->input('username', ''))),
+            'email' => strtolower(trim((string) $request->input('email', ''))),
+        ]);
+
         $validated = $request->validate([
             'store_name' => ['required', 'string', 'max:120'],
             'business_type' => ['required', 'string', 'max:60'],
@@ -416,11 +456,20 @@ class SuperAdminController extends Controller
 
         $tenantId = $tenant->id;
         $tenantName = $tenant->name;
+        $logoPath = $tenant->logo_path;
 
         DB::transaction(function () use ($tenant) {
             User::where('tenant_id', $tenant->id)->delete();
             $tenant->forceDelete();
         });
+
+        if ($logoPath && str_starts_with($logoPath, 'uploads/tenants/')) {
+            @unlink(public_path($logoPath));
+        }
+        if ((int) session('impersonating_tenant_id') === (int) $tenantId) {
+            session()->forget('impersonating_tenant_id');
+            TenantContext::clear();
+        }
 
         PlatformAuditLog::record(
             'tenant',

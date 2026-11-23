@@ -52,6 +52,10 @@
 
             <!-- Desktop Quick Links -->
             <div class="d-none d-xl-flex align-items-center gap-2">
+                <a href="{{ route('reports.daily-closing') }}" target="_blank" class="btn btn-outline-dark quick-action-btn bg-white" title="Cetak Laporan Tutup Buku Kasir Harian (Z-Report)">
+                    <i class="fa-solid fa-print text-dark"></i>
+                    <span>Tutup Kasir</span>
+                </a>
                 <a href="https://wa.me/?text={{ urlencode($dailyWaMsg) }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-success quick-action-btn bg-white" title="Kirim Ringkasan Penjualan Hari Ini ke WhatsApp">
                     <i class="fa-brands fa-whatsapp text-success"></i>
                     <span>Rekap WA</span>
@@ -74,6 +78,12 @@
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end kl-action-menu">
                     <li><h6 class="dropdown-header">Pintasan Operasional</h6></li>
+                    <li>
+                        <a href="{{ route('reports.daily-closing') }}" target="_blank" class="dropdown-item">
+                            <i class="fa-solid fa-print text-dark"></i>
+                            <span>Tutup Kasir (Z-Report)</span>
+                        </a>
+                    </li>
                     <li>
                         <a href="https://wa.me/?text={{ urlencode($dailyWaMsg) }}" target="_blank" rel="noopener noreferrer" class="dropdown-item">
                             <i class="fa-brands fa-whatsapp text-success"></i>

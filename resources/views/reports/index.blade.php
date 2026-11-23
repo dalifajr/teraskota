@@ -261,6 +261,9 @@
         
         <!-- Print, Share WA & Export Actions (Primary + Compact Dropdown) -->
         <div class="kl-action-group">
+            <a href="{{ route('reports.daily-closing') }}" target="_blank" class="btn btn-outline-dark btn-sm fw-semibold" title="Cetak Laporan Tutup Kasir Harian (Z-Report)">
+                <i class="fa-solid fa-print me-1"></i>Tutup Kasir
+            </a>
             <a href="{{ route('reports.pdf', request()->query()) }}" target="_blank" class="btn btn-outline-danger btn-sm fw-semibold">
                 <i class="fa-solid fa-file-pdf me-1"></i>Cetak PDF
             </a>

@@ -208,12 +208,14 @@ Route::middleware('auth')->group(function () {
 
             Route::middleware('subscription:expenses')->group(function () {
                 Route::get('/expenses/export', [ExpenseController::class, 'export'])->name('expenses.export');
+                Route::post('/expenses/{id}/restore', [ExpenseController::class, 'restore'])->name('expenses.restore');
                 Route::resource('expenses', ExpenseController::class)->only(['index', 'store', 'update', 'destroy']);
             });
 
             Route::get('/menus/export', [MenuController::class, 'export'])->name('menus.export');
             Route::get('/menus/template', [MenuController::class, 'downloadTemplate'])->name('menus.template');
             Route::post('/menus/import', [MenuController::class, 'import'])->name('menus.import');
+            Route::post('/menus/bulk-status', [MenuController::class, 'bulkStatus'])->name('menus.bulk-status');
             Route::post('/menus/{menu}/duplicate', [MenuController::class, 'duplicate'])->name('menus.duplicate');
             Route::patch('/menus/{menu}/toggle-status', [MenuController::class, 'toggleStatus'])->name('menus.toggle-status');
             Route::resource('menus', MenuController::class);
@@ -223,6 +225,7 @@ Route::middleware('auth')->group(function () {
             Route::resource('users', UserController::class)->only(['index', 'store', 'update', 'destroy']);
 
             Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+            Route::get('/reports/daily-closing', [ReportController::class, 'dailyClosing'])->name('reports.daily-closing');
             Route::get('/reports/pdf', [ReportController::class, 'pdf'])
                 ->middleware('subscription:pdf_export')
                 ->name('reports.pdf');

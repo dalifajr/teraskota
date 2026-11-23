@@ -38,6 +38,121 @@ class ReportController extends Controller
     }
 
     /**
+     * Print-ready Daily Closing / Z-Report Summary for shift cash drawer reconciliation.
+     */
+    public function dailyClosing(Request $request)
+    {
+        Transaction::expireOverdueQris();
+
+        try {
+            $targetDate = $request->filled('date')
+                ? Carbon::parse($request->query('date'))
+                : Carbon::today();
+        } catch (\Throwable $e) {
+            $targetDate = Carbon::today();
+        }
+        $dateStr = $targetDate->format('Y-m-d');
+
+        $allDayTx = Transaction::with('admin:id,name,role')
+            ->whereDate('transaction_date', $dateStr)
+            ->orderBy('transaction_time', 'asc')
+            ->get();
+
+        $paidTx = $allDayTx->where('status', 'paid');
+        $pendingCount = $allDayTx->where('status', 'pending')->count();
+        $voidCount = $allDayTx->whereIn('status', ['cancelled', 'expired'])->count();
+
+        $totalSales = (float) $paidTx->sum('total_sales');
+        $totalDiscount = (float) $paidTx->sum('discount_amount');
+        $grossSubtotal = $totalSales + $totalDiscount;
+        $totalProfit = (float) $paidTx->sum('total_profit');
+        $totalQty = (int) $paidTx->sum('total_quantity');
+
+        $cashTx = $paidTx->where('payment_method', 'tunai');
+        $qrisTx = $paidTx->where('payment_method', 'qris');
+        $cashSales = (float) $cashTx->sum('total_sales');
+        $cashCount = $cashTx->count();
+        $qrisSales = (float) $qrisTx->sum('total_sales');
+        $qrisCount = $qrisTx->count();
+
+        $expenses = Expense::with('creator:id,name')
+            ->whereDate('expense_date', $dateStr)
+            ->orderBy('id', 'asc')
+            ->get();
+        $totalExpenses = (float) $expenses->sum('amount');
+        $cashExpenses = (float) $expenses->where('payment_method', 'tunai')->sum('amount');
+        $nonCashExpenses = (float) $expenses->where('payment_method', 'non-tunai')->sum('amount');
+
+        $estimatedCashDrawer = $cashSales - $cashExpenses;
+        $netProfit = $totalProfit - $totalExpenses;
+
+        // Per-cashier breakdown for shift handover
+        $cashierMap = [];
+        foreach ($paidTx as $tx) {
+            $uid = $tx->created_by ?? 0;
+            if (!isset($cashierMap[$uid])) {
+                $cashierMap[$uid] = [
+                    'name' => $tx->admin?->name ?? 'System / Kasir',
+                    'role' => $tx->admin?->role ?? 'kasir',
+                    'tx_count' => 0,
+                    'cash_sales' => 0.0,
+                    'qris_sales' => 0.0,
+                    'total_sales' => 0.0,
+                ];
+            }
+            $cashierMap[$uid]['tx_count']++;
+            $amt = (float) $tx->total_sales;
+            if (($tx->payment_method ?? 'tunai') === 'qris') {
+                $cashierMap[$uid]['qris_sales'] += $amt;
+            } else {
+                $cashierMap[$uid]['cash_sales'] += $amt;
+            }
+            $cashierMap[$uid]['total_sales'] += $amt;
+        }
+        usort($cashierMap, fn($a, $b) => $b['total_sales'] <=> $a['total_sales']);
+
+        $topMenus = TransactionDetail::whereHas('transaction', function ($q) use ($dateStr) {
+                $q->paid()->whereDate('transaction_date', $dateStr);
+            })
+            ->select(
+                'menu_name_snapshot as menu_name',
+                'category_name_snapshot as category_name',
+                DB::raw('SUM(quantity) as qty'),
+                DB::raw('SUM(subtotal) as sales')
+            )
+            ->groupBy('menu_name_snapshot', 'category_name_snapshot')
+            ->orderByDesc('qty')
+            ->limit(5)
+            ->get();
+
+        return view('reports.daily-closing', [
+            'targetDate' => $targetDate,
+            'dateStr' => $dateStr,
+            'paidCount' => $paidTx->count(),
+            'pendingCount' => $pendingCount,
+            'voidCount' => $voidCount,
+            'totalQty' => $totalQty,
+            'grossSubtotal' => $grossSubtotal,
+            'totalDiscount' => $totalDiscount,
+            'totalSales' => $totalSales,
+            'totalProfit' => $totalProfit,
+            'cashSales' => $cashSales,
+            'cashCount' => $cashCount,
+            'qrisSales' => $qrisSales,
+            'qrisCount' => $qrisCount,
+            'expenses' => $expenses,
+            'totalExpenses' => $totalExpenses,
+            'cashExpenses' => $cashExpenses,
+            'nonCashExpenses' => $nonCashExpenses,
+            'estimatedCashDrawer' => $estimatedCashDrawer,
+            'netProfit' => $netProfit,
+            'cashierBreakdown' => array_values($cashierMap),
+            'topMenus' => $topMenus,
+            'printedBy' => Auth::user()->name,
+        ]);
+    }
+
+    /**
      * Export report to PDF.
      */
     public function pdf(Request $request)

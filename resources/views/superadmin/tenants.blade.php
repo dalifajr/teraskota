@@ -33,7 +33,7 @@
                         <option value="{{ $pl->id }}" {{ (string) request('plan_id') === (string) $pl->id ? 'selected' : '' }}>{{ $pl->name }}</option>
                     @endforeach
                 </select>
-                <input type="text" name="search" class="form-control form-control-sm" style="width: 185px;" placeholder="Cari nama usaha / slug..." value="{{ request('search') }}">
+                <input type="text" name="search" class="form-control form-control-sm" style="width: 215px;" placeholder="Cari usaha / owner / email / WA..." value="{{ request('search') }}">
                 <button class="btn btn-sm btn-outline-success" type="submit">Cari</button>
             </form>
             <a href="{{ route('superadmin.tenants.export', request()->query()) }}" class="btn btn-sm btn-outline-dark" title="Unduh Database Usaha (CSV)">
@@ -414,7 +414,12 @@
                         <div>Username Owner: <code>{{ $owner?->username ?? '-' }}</code></div>
                     </div>
                     <label class="form-label small fw-semibold">Password Baru <span class="text-danger">*</span></label>
-                    <input type="text" name="new_password" class="form-control" minlength="6" placeholder="Minimal 6 karakter" required>
+                    <div class="input-group">
+                        <input type="text" name="new_password" id="resetOwnerPwd{{ $tenant->id }}" class="form-control" minlength="6" placeholder="Minimal 6 karakter" required>
+                        <button type="button" class="btn btn-outline-secondary js-sa-gen-pwd" data-target="resetOwnerPwd{{ $tenant->id }}" title="Buat sandi acak kuat">
+                            <i class="fa-solid fa-wand-magic-sparkles"></i>
+                        </button>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-light" data-bs-dismiss="modal">Batal</button>
@@ -466,7 +471,12 @@
                     </div>
                     <div class="col-md-6">
                         <label class="form-label small fw-semibold">Password Awal <span class="text-danger">*</span></label>
-                        <input type="text" name="password" class="form-control form-control-sm" minlength="6" required>
+                        <div class="input-group input-group-sm">
+                            <input type="text" name="password" id="createTenantOwnerPwd" class="form-control form-control-sm" minlength="6" required>
+                            <button type="button" class="btn btn-outline-secondary js-sa-gen-pwd" data-target="createTenantOwnerPwd" title="Buat sandi acak kuat">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i>
+                            </button>
+                        </div>
                     </div>
                     <div class="col-md-6">
                         <label class="form-label small fw-semibold">Paket Awal</label>
@@ -500,4 +510,33 @@
         </form>
     </div>
 </div>
+@endsection
+
+@section('scripts')
+<script>
+    (function () {
+        function genSaPassword(len) {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#';
+            const arr = new Uint32Array(len);
+            if (window.crypto && window.crypto.getRandomValues) {
+                window.crypto.getRandomValues(arr);
+            } else {
+                for (let i = 0; i < len; i++) arr[i] = Math.floor(Math.random() * 100000);
+            }
+            let out = '';
+            for (let i = 0; i < len; i++) out += chars[arr[i] % chars.length];
+            return out;
+        }
+
+        document.querySelectorAll('.js-sa-gen-pwd').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const input = document.getElementById(btn.getAttribute('data-target'));
+                if (!input) return;
+                input.value = genSaPassword(10);
+                input.focus();
+                input.select();
+            });
+        });
+    })();
+</script>
 @endsection

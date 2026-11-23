@@ -17,7 +17,10 @@ class ExpenseController extends Controller
      */
     public function index(Request $request)
     {
-        $query = $this->buildFilteredQuery($request);
+        $showingTrash = $request->boolean('trash');
+        $trashCount = Expense::onlyTrashed()->count();
+
+        $query = $this->buildFilteredQuery($request, $showingTrash);
 
         $totalExpenses = (float) (clone $query)->sum('amount');
         $cashExpenses = (float) (clone $query)->where('payment_method', 'tunai')->sum('amount');
@@ -53,8 +56,19 @@ class ExpenseController extends Controller
             'cashExpenses',
             'nonCashExpenses',
             'expenseCount',
-            'categoryBreakdown'
+            'categoryBreakdown',
+            'showingTrash',
+            'trashCount'
         ));
+    }
+
+    public function restore(int $id)
+    {
+        $expense = Expense::onlyTrashed()->findOrFail($id);
+        $expense->restore();
+
+        return redirect()->route('expenses.index', ['trash' => 1])
+            ->with('success', "Pengeluaran {$expense->expense_number} berhasil dipulihkan ke daftar aktif!");
     }
 
     public function export(Request $request)
@@ -104,9 +118,11 @@ class ExpenseController extends Controller
         return response()->stream($callback, 200, $headers);
     }
 
-    protected function buildFilteredQuery(Request $request)
+    protected function buildFilteredQuery(Request $request, bool $onlyTrashed = false)
     {
-        $query = Expense::with('creator');
+        $query = $onlyTrashed
+            ? Expense::onlyTrashed()->with('creator')
+            : Expense::with('creator');
 
         if ($request->filled('search')) {
             $search = $request->search;
@@ -125,12 +141,18 @@ class ExpenseController extends Controller
             $query->where('payment_method', $request->payment_method);
         }
 
-        if ($request->filled('start_date')) {
-            $query->whereDate('expense_date', '>=', $request->start_date);
+        $startDate = $request->filled('start_date') ? (string) $request->start_date : null;
+        $endDate = $request->filled('end_date') ? (string) $request->end_date : null;
+        if ($startDate && $endDate && $startDate > $endDate) {
+            [$startDate, $endDate] = [$endDate, $startDate];
         }
 
-        if ($request->filled('end_date')) {
-            $query->whereDate('expense_date', '<=', $request->end_date);
+        if ($startDate) {
+            $query->whereDate('expense_date', '>=', $startDate);
+        }
+
+        if ($endDate) {
+            $query->whereDate('expense_date', '<=', $endDate);
         }
 
         return $query;

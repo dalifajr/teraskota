@@ -266,6 +266,26 @@ class MenuController extends Controller
     }
 
     /**
+     * Bulk activate or deactivate selected menus (tenant-scoped).
+     */
+    public function bulkStatus(Request $request)
+    {
+        $validated = $request->validate([
+            'menu_ids' => ['required', 'array', 'min:1'],
+            'menu_ids.*' => ['integer'],
+            'action' => ['required', 'in:activate,deactivate'],
+        ]);
+
+        $newStatus = $validated['action'] === 'activate';
+        $affected = Menu::whereIn('id', $validated['menu_ids'])->update(['status' => $newStatus]);
+
+        $label = $newStatus ? 'diaktifkan (Tersedia di POS)' : 'ditandai Habis / Nonaktif';
+
+        return redirect()->route('menus.index')
+            ->with('success', "{$affected} menu terpilih berhasil {$label}.");
+    }
+
+    /**
      * Show the form for creating a new resource.
      */
     public function create()
@@ -274,6 +294,10 @@ class MenuController extends Controller
         $globalProfitPercentage = (float) Setting::getValue('global_profit_percentage', 30);
         $nextSeq = Menu::withTrashed()->count() + 1;
         $suggestedCode = 'MNU-' . str_pad((string) $nextSeq, 3, '0', STR_PAD_LEFT);
+        while (Menu::withTrashed()->where('code', $suggestedCode)->exists()) {
+            $nextSeq++;
+            $suggestedCode = 'MNU-' . str_pad((string) $nextSeq, 3, '0', STR_PAD_LEFT);
+        }
 
         return view('menus.create', compact('categories', 'globalProfitPercentage', 'suggestedCode'));
     }

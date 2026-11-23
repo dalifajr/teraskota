@@ -223,10 +223,24 @@ class TransactionController extends Controller
     public function edit(Transaction $transaction)
     {
         $transaction->load('details');
-        
-        $categories = Category::where('status', true)->with(['menus' => function($q) {
-            $q->where('status', true);
-        }])->get();
+        $usedMenuIds = $transaction->details->pluck('menu_id')->filter()->unique()->values()->all();
+        $usedCatIds = Menu::withTrashed()->whereIn('id', $usedMenuIds)->pluck('category_id')->filter()->unique()->values()->all();
+
+        $categories = Category::where(function ($q) use ($usedCatIds) {
+                $q->where('status', true);
+                if (!empty($usedCatIds)) {
+                    $q->orWhereIn('id', $usedCatIds);
+                }
+            })
+            ->with(['menus' => function ($q) use ($usedMenuIds) {
+                $q->withTrashed()->where(function ($mq) use ($usedMenuIds) {
+                    $mq->where('status', true);
+                    if (!empty($usedMenuIds)) {
+                        $mq->orWhereIn('id', $usedMenuIds);
+                    }
+                });
+            }])
+            ->get();
 
         $globalProfitPercentage = (float) Setting::getValue('global_profit_percentage', 30);
 
@@ -272,6 +286,10 @@ class TransactionController extends Controller
     {
         if ($transaction->status === 'paid') {
             return back()->with('info', "Transaksi {$transaction->transaction_number} sudah berstatus lunas.");
+        }
+
+        if ($transaction->status === 'cancelled') {
+            return back()->with('error', "Transaksi {$transaction->transaction_number} sudah dibatalkan dan tidak dapat ditandai lunas.");
         }
 
         $transaction->update([

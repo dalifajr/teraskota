@@ -20,11 +20,10 @@ class TransactionService
         $formattedDate = Carbon::parse($date)->format('Ymd');
         $prefix = "TRX-{$formattedDate}-";
 
-        // Find the latest transaction for that date with row-level lock inside transaction
+        // Find the latest transaction for that date prefix with row-level lock inside transaction
         $latest = Transaction::withTrashed()
-            ->whereDate('transaction_date', $date)
             ->where('transaction_number', 'like', "{$prefix}%")
-            ->orderBy('transaction_number', 'desc')
+            ->orderByRaw('LENGTH(transaction_number) DESC, transaction_number DESC')
             ->lockForUpdate()
             ->first();
 
@@ -102,9 +101,9 @@ class TransactionService
             $globalProfitPercentage = (float) Setting::getValue('global_profit_percentage', 30);
             $status = $data['status'] ?? 'paid';
 
-            // Pre-fetch all required menus with their categories to prevent N+1 queries
+            // Pre-fetch all required menus (including soft-deleted for resilience) to prevent N+1 queries
             $menuIds = collect($data['items'])->pluck('menu_id')->unique()->filter()->values();
-            $menus = Menu::with('category')->whereIn('id', $menuIds)->get()->keyBy('id');
+            $menus = Menu::withTrashed()->with('category')->whereIn('id', $menuIds)->get()->keyBy('id');
 
             // Create placeholder transaction
             $transaction = Transaction::create([
@@ -140,7 +139,7 @@ class TransactionService
 
                 if ($quantity <= 0) continue;
 
-                $menu = $menus->get($menuId) ?? Menu::with('category')->findOrFail($menuId);
+                $menu = $menus->get($menuId) ?? Menu::withTrashed()->with('category')->findOrFail($menuId);
 
                 // Determine profit percentage
                 $profitPercentage = $menu->use_global_profit 
@@ -156,7 +155,7 @@ class TransactionService
                     'transaction_id' => $transaction->id,
                     'menu_id' => $menu->id,
                     'menu_name_snapshot' => $menu->name,
-                    'category_name_snapshot' => $menu->category->name,
+                    'category_name_snapshot' => $menu->category?->name ?? 'Umum',
                     'price_snapshot' => $price,
                     'profit_percentage_snapshot' => $profitPercentage,
                     'quantity' => $quantity,
@@ -238,9 +237,9 @@ class TransactionService
                 $transaction->payment_method = $data['payment_method'];
             }
 
-            // Pre-fetch all required menus with their categories to prevent N+1 queries
+            // Pre-fetch all required menus (including soft-deleted for resilience) to prevent N+1 queries
             $menuIds = collect($data['items'])->pluck('menu_id')->unique()->filter()->values();
-            $menus = Menu::with('category')->whereIn('id', $menuIds)->get()->keyBy('id');
+            $menus = Menu::withTrashed()->with('category')->whereIn('id', $menuIds)->get()->keyBy('id');
 
             // Delete old details
             $transaction->details()->delete();
@@ -256,7 +255,7 @@ class TransactionService
 
                 if ($quantity <= 0) continue;
 
-                $menu = $menus->get($menuId) ?? Menu::with('category')->findOrFail($menuId);
+                $menu = $menus->get($menuId) ?? Menu::withTrashed()->with('category')->findOrFail($menuId);
 
                 // Determine profit percentage
                 $profitPercentage = $menu->use_global_profit 
@@ -272,7 +271,7 @@ class TransactionService
                     'transaction_id' => $transaction->id,
                     'menu_id' => $menu->id,
                     'menu_name_snapshot' => $menu->name,
-                    'category_name_snapshot' => $menu->category->name,
+                    'category_name_snapshot' => $menu->category?->name ?? 'Umum',
                     'price_snapshot' => $price,
                     'profit_percentage_snapshot' => $profitPercentage,
                     'quantity' => $quantity,

@@ -1649,4 +1649,157 @@ class SaasMultiTenantTest extends TestCase
             'email' => 'kasirr4@test.id',
         ]);
     }
+
+    public function test_round5_transaction_resilience_menu_bulk_expense_trash_daily_closing_and_superadmin_upgrades(): void
+    {
+        $superAdmin = User::where('username', 'superadmin')->firstOrFail();
+        $subService = app(SubscriptionService::class);
+
+        $storeA = $subService->provisionTenant(
+            ['name' => 'Kedai Tangguh R5', 'business_type' => 'Kedai Minuman / Kopi', 'phone' => '081999888777'],
+            ['name' => 'Pemilik R5 Unik', 'username' => 'r5_owner', 'email' => 'unik.r5@test.id', 'password' => 'secret123'],
+            true
+        );
+        $storeB = $subService->provisionTenant(
+            ['name' => 'Toko Sebelah R5', 'business_type' => 'Bakery / Kue'],
+            ['name' => 'Owner B5', 'username' => 'b5_owner', 'email' => 'b5@test.id', 'password' => 'secret123'],
+            true
+        );
+
+        // 1. Transaction resilience: edit & update succeeds even if a referenced menu was soft-deleted; markPaid rejects cancelled tx
+        $menusA = Menu::withoutGlobalScope('tenant')->where('tenant_id', $storeA['tenant']->id)->get();
+        $firstMenu = $menusA->first();
+        $secondMenu = $menusA->skip(1)->first();
+
+        $this->actingAs($storeA['user'])->post('/transactions', [
+            'transaction_date' => now()->format('Y-m-d'),
+            'transaction_time' => '09:00',
+            'payment_method' => 'tunai',
+            'items' => [['menu_id' => $firstMenu->id, 'quantity' => 2]],
+        ])->assertRedirect();
+
+        $txA = Transaction::withoutGlobalScope('tenant')->where('tenant_id', $storeA['tenant']->id)->latest('id')->firstOrFail();
+        $firstMenu->delete(); // Soft-delete referenced menu!
+
+        $this->actingAs($storeA['user'])->get('/transactions/' . $txA->id . '/edit')
+            ->assertStatus(200)
+            ->assertSee($firstMenu->name);
+
+        $this->actingAs($storeA['user'])->put('/transactions/' . $txA->id, [
+            'transaction_date' => now()->format('Y-m-d'),
+            'transaction_time' => '09:15',
+            'payment_method' => 'tunai',
+            'items' => [['menu_id' => $firstMenu->id, 'quantity' => 3]],
+        ])->assertRedirect('/transactions/' . $txA->id);
+
+        $this->assertEquals(3, (int) $txA->fresh()->total_quantity);
+
+        // Cancelled transaction CANNOT be marked paid
+        $cancelledTx = Transaction::withoutGlobalScope('tenant')->create([
+            'tenant_id' => $storeA['tenant']->id,
+            'transaction_number' => 'TRX-CANC-R5',
+            'transaction_date' => now()->toDateString(),
+            'transaction_time' => '10:00:00',
+            'total_quantity' => 1,
+            'total_sales' => 15000,
+            'total_profit' => 5000,
+            'estimated_cost' => 10000,
+            'payment_method' => 'qris',
+            'status' => 'cancelled',
+            'created_by' => $storeA['user']->id,
+        ]);
+        $this->actingAs($storeA['user'])->post('/transactions/' . $cancelledTx->id . '/mark-paid')
+            ->assertSessionHas('error');
+        $this->assertEquals('cancelled', $cancelledTx->fresh()->status);
+
+        // 2. Menu validation normalization (uppercase code & required profit_percentage when custom) + bulk-status isolation
+        $catA = \App\Models\Category::withoutGlobalScope('tenant')->where('tenant_id', $storeA['tenant']->id)->firstOrFail();
+        $this->actingAs($storeA['user'])->post('/menus', [
+            'code' => '  r5-custom  ',
+            'name' => 'Kopi Khusus R5',
+            'category_id' => $catA->id,
+            'price' => 20000,
+            // use_global_profit omitted & profit_percentage omitted -> must fail validation
+        ])->assertSessionHasErrors('profit_percentage');
+
+        $this->actingAs($storeA['user'])->post('/menus', [
+            'code' => '  r5-custom  ',
+            'name' => 'Kopi Khusus R5',
+            'category_id' => $catA->id,
+            'price' => 20000,
+            'profit_percentage' => 45,
+            'status' => '1',
+        ])->assertRedirect('/menus');
+        $this->assertDatabaseHas('menus', ['tenant_id' => $storeA['tenant']->id, 'code' => 'R5-CUSTOM']);
+
+        $menuB = Menu::withoutGlobalScope('tenant')->where('tenant_id', $storeB['tenant']->id)->firstOrFail();
+        $this->actingAs($storeA['user'])->post('/menus/bulk-status', [
+            'menu_ids' => [$secondMenu->id, $menuB->id],
+            'action' => 'deactivate',
+        ])->assertRedirect('/menus')->assertSessionHas('success');
+
+        $this->assertFalse((bool) $secondMenu->fresh()->status);
+        $this->assertTrue((bool) $menuB->fresh()->status); // Store B strictly untouched!
+
+        // 3. Expense Trash & Restore + auto-swap dates
+        $this->actingAs($storeA['user'])->post('/expenses', [
+            'expense_date' => now()->format('Y-m-d'),
+            'category' => 'Bahan Baku & Es',
+            'description' => 'Es Batu Kristal R5',
+            'amount' => 10000,
+            'payment_method' => 'tunai',
+        ])->assertRedirect('/expenses');
+
+        $expA = \App\Models\Expense::withoutGlobalScope('tenant')->where('tenant_id', $storeA['tenant']->id)->latest('id')->firstOrFail();
+        $this->actingAs($storeA['user'])->delete('/expenses/' . $expA->id)->assertRedirect('/expenses');
+        $this->assertSoftDeleted('expenses', ['id' => $expA->id]);
+
+        $this->actingAs($storeA['user'])->get('/expenses?trash=1')
+            ->assertStatus(200)
+            ->assertSee('Kotak Sampah Pengeluaran')
+            ->assertSee('Es Batu Kristal R5');
+
+        $this->actingAs($storeA['user'])->post('/expenses/' . $expA->id . '/restore')
+            ->assertRedirect('/expenses?trash=1')
+            ->assertSessionHas('success');
+        $this->assertNull($expA->fresh()->deleted_at);
+
+        // 4. Daily Closing (Z-Report) shows Cash Drawer Estimate & Cashier Handover
+        $this->actingAs($storeA['user'])->get('/reports/daily-closing?date=' . now()->format('Y-m-d'))
+            ->assertStatus(200)
+            ->assertSee('Laporan Tutup Buku Kasir Harian (Z-Report)')
+            ->assertSee('Estimasi Uang Fisik di Laci Kasir')
+            ->assertSee('Es Batu Kristal R5');
+
+        // 5. Super Admin: Search tenants by owner email/phone + Plan MRR Breakdown on Dashboard + normalized manual tenant creation
+        $this->actingAs($superAdmin)->get('/superadmin/tenants?search=unik.r5@test.id')
+            ->assertStatus(200)
+            ->assertSee('Kedai Tangguh R5');
+
+        $this->actingAs($superAdmin)->get('/superadmin/tenants?search=081999888777')
+            ->assertStatus(200)
+            ->assertSee('Kedai Tangguh R5');
+
+        $this->actingAs($superAdmin)->get('/superadmin')
+            ->assertStatus(200)
+            ->assertSee('Distribusi Usaha')
+            ->assertSee('MRR per Paket');
+
+        $trialPlan = Plan::where('slug', 'trial')->firstOrFail();
+        $this->actingAs($superAdmin)->post('/superadmin/tenants', [
+            'store_name' => '  Toko Manual R5  ',
+            'business_type' => 'Kedai Minuman / Kopi',
+            'owner_name' => '  Owner Manual R5  ',
+            'username' => '  ManualR5User  ',
+            'email' => '  ManualR5@Test.ID  ',
+            'password' => 'secret123',
+            'plan_id' => $trialPlan->id,
+            'billing_cycle' => 'trial',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $this->assertDatabaseHas('users', [
+            'username' => 'manualr5user',
+            'email' => 'manualr5@test.id',
+        ]);
+    }
 }

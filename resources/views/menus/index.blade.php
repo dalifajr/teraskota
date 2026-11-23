@@ -112,10 +112,32 @@
     </div>
     <div class="card-body p-4">
         @if($menus->count() > 0)
+            <!-- Bulk Action Bar (Hidden until checkboxes selected) -->
+            <form id="bulkMenuForm" action="{{ route('menus.bulk-status') }}" method="POST" class="d-none mb-3 p-2 px-3 rounded-3 bg-light border d-flex flex-wrap justify-content-between align-items-center gap-2">
+                @csrf
+                <input type="hidden" name="action" id="bulkMenuActionInput" value="activate">
+                <div id="bulkMenuHiddenIds"></div>
+                <div class="small fw-semibold text-dark">
+                    <i class="fa-solid fa-check-double text-success me-1"></i>
+                    <span id="bulkMenuCount">0</span> menu dipilih
+                </div>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-success fw-semibold js-bulk-menu-submit" data-action="activate">
+                        <i class="fa-solid fa-circle-check me-1"></i>Aktifkan Terpilih
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-danger fw-semibold js-bulk-menu-submit" data-action="deactivate">
+                        <i class="fa-solid fa-circle-xmark me-1"></i>Tandai Habis
+                    </button>
+                </div>
+            </form>
+
             <div class="table-responsive">
                 <table class="table table-hover align-middle border mb-4">
                     <thead>
                         <tr>
+                            <th style="width: 38px;" class="text-center">
+                                <input type="checkbox" id="selectAllMenus" class="form-check-input" aria-label="Pilih semua menu di halaman ini">
+                            </th>
                             <th>Kode</th>
                             <th>Nama Menu</th>
                             <th>Kategori</th>
@@ -129,6 +151,9 @@
                     <tbody>
                         @foreach($menus as $menu)
                             <tr>
+                                <td class="text-center">
+                                    <input type="checkbox" class="form-check-input js-menu-checkbox" value="{{ $menu->id }}" aria-label="Pilih menu {{ $menu->name }}">
+                                </td>
                                 <td class="fw-bold text-success">{{ $menu->code }}</td>
                                 <td class="fw-semibold text-dark">{{ $menu->name }}</td>
                                 <td><span class="badge bg-mint-soft text-success">{{ $menu->category->name }}</span></td>
@@ -259,4 +284,55 @@
         </form>
     </div>
 </div>
+@endsection
+
+@section('scripts')
+<script>
+    (function () {
+        const selectAll = document.getElementById('selectAllMenus');
+        const checkboxes = Array.from(document.querySelectorAll('.js-menu-checkbox'));
+        const bulkForm = document.getElementById('bulkMenuForm');
+        const bulkCount = document.getElementById('bulkMenuCount');
+        const bulkActionInput = document.getElementById('bulkMenuActionInput');
+        const bulkHiddenIds = document.getElementById('bulkMenuHiddenIds');
+
+        if (!bulkForm || checkboxes.length === 0) return;
+
+        function syncBulkBar() {
+            const checked = checkboxes.filter(cb => cb.checked);
+            if (bulkCount) bulkCount.textContent = String(checked.length);
+            bulkForm.classList.toggle('d-none', checked.length === 0);
+
+            if (selectAll) {
+                selectAll.checked = checked.length === checkboxes.length;
+                selectAll.indeterminate = checked.length > 0 && checked.length < checkboxes.length;
+            }
+        }
+
+        selectAll?.addEventListener('change', function () {
+            checkboxes.forEach(cb => { cb.checked = selectAll.checked; });
+            syncBulkBar();
+        });
+
+        checkboxes.forEach(cb => cb.addEventListener('change', syncBulkBar));
+
+        document.querySelectorAll('.js-bulk-menu-submit').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const checked = checkboxes.filter(cb => cb.checked);
+                if (checked.length === 0) return;
+
+                bulkActionInput.value = btn.getAttribute('data-action') || 'activate';
+                bulkHiddenIds.innerHTML = '';
+                checked.forEach(function (cb) {
+                    const inp = document.createElement('input');
+                    inp.type = 'hidden';
+                    inp.name = 'menu_ids[]';
+                    inp.value = cb.value;
+                    bulkHiddenIds.appendChild(inp);
+                });
+                bulkForm.submit();
+            });
+        });
+    })();
+</script>
 @endsection

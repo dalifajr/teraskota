@@ -13,6 +13,14 @@ class StoreMenuRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $this->merge([
+            'code' => strtoupper(trim((string) $this->input('code', ''))),
+            'name' => trim((string) $this->input('name', '')),
+        ]);
+    }
+
     public function rules(): array
     {
         $tenantId = TenantContext::id();
@@ -26,13 +34,20 @@ class StoreMenuRequest extends FormRequest
             ],
             'name' => ['required', 'string', 'max:100'],
             'price' => ['required', 'numeric', 'min:0'],
-            'profit_percentage' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'profit_percentage' => ['required_without:use_global_profit', 'nullable', 'numeric', 'min:0', 'max:100'],
             'category_id' => [
                 'required',
                 Rule::exists('categories', 'id')->where(fn($q) => $tenantId !== null ? $q->where('tenant_id', $tenantId) : $q),
             ],
             'use_global_profit' => ['sometimes', 'boolean'],
             'status' => ['sometimes', 'boolean'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'profit_percentage.required_without' => 'Margin keuntungan khusus wajib diisi jika tidak menggunakan margin global.',
         ];
     }
 }

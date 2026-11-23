@@ -108,6 +108,39 @@
     </div>
 </div>
 
+<!-- Distribusi Usaha & Kontribusi MRR per Paket -->
+@if(isset($planBreakdown) && $planBreakdown->count() > 0)
+<div class="card border-0 shadow-sm rounded-4 mb-4" style="font-variant-numeric: tabular-nums;">
+    <div class="card-body py-3 px-4">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <h6 class="fw-bold m-0 small text-uppercase text-muted">
+                <i class="fa-solid fa-layer-group text-success me-2"></i>Distribusi Usaha &amp; Kontribusi MRR per Paket
+            </h6>
+            <a href="{{ route('superadmin.plans') }}" class="small text-success text-decoration-none fw-semibold">Kelola Paket &rarr;</a>
+        </div>
+        <div class="row g-2">
+            @foreach($planBreakdown as $pb)
+                <div class="col-6 col-md-4 col-xl-3">
+                    <div class="p-2 px-3 rounded-3 border bg-light h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="fw-bold text-dark small text-truncate">{{ $pb->name }}</span>
+                            <span class="badge bg-success bg-opacity-10 text-success rounded-pill">{{ $pb->share_pct }}%</span>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-baseline small">
+                            <span class="text-muted">{{ $pb->tenant_count }} usaha ({{ $pb->paid_count }} berbayar)</span>
+                            <strong class="text-success">Rp{{ number_format((float)$pb->mrr, 0, ',', '.') }}</strong>
+                        </div>
+                        <div class="progress mt-2" style="height: 5px;">
+                            <div class="progress-bar bg-success" role="progressbar" style="width: {{ min(100, (float)$pb->share_pct) }}%"></div>
+                        </div>
+                    </div>
+                </div>
+            @endforeach
+        </div>
+    </div>
+</div>
+@endif
+
 <!-- Row 2: 6-Month SaaS Growth Chart + Expiring Soon Watchlist -->
 <div class="row g-4 mb-4">
     <div class="col-lg-7">
