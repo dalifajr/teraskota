@@ -327,9 +327,8 @@
     </div>
 
     @if($visits->hasPages())
-        <div class="card-footer bg-white d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <small class="text-muted">Menampilkan {{ $visits->firstItem() }}–{{ $visits->lastItem() }} dari {{ number_format($visits->total(), 0, ',', '.') }} kunjungan</small>
-            <div>{{ $visits->links() }}</div>
+        <div class="card-footer bg-white py-3">
+            {{ $visits->onEachSide(1)->links('pagination::bootstrap-5') }}
         </div>
     @endif
 </div>

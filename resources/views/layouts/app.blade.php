@@ -46,7 +46,8 @@
             background: linear-gradient(180deg, #0f172a 0%, #1e293b 100%) !important;
         }
         .sidebar-superadmin .sidebar-brand {
-            background: rgba(15, 23, 42, 0.65) !important;
+            background: rgba(15, 23, 42, 0.94) !important;
+            backdrop-filter: blur(8px);
             border-bottom: 1px solid rgba(148, 163, 184, 0.16) !important;
         }
         .sidebar-superadmin .sidebar-item.active > .sidebar-link,

@@ -6,6 +6,7 @@ use App\Models\PlatformSetting;
 use App\Models\SubscriptionInvoice;
 use App\Support\TenantContext;
 use Carbon\Carbon;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
@@ -26,6 +27,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Use Bootstrap 5 pagination views globally (prevents broken Tailwind SVG arrows)
+        Paginator::useBootstrapFive();
+
         // Set Default Timezone and Locale to WIB (Asia/Jakarta)
         $tz = config('app.timezone', 'Asia/Jakarta');
         date_default_timezone_set($tz);
