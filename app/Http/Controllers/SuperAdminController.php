@@ -11,6 +11,7 @@ use App\Models\SubscriptionInvoice;
 use App\Models\Tenant;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Models\WebsiteVisit;
 use App\Services\QrisService;
 use App\Services\SubscriptionService;
 use App\Support\TenantContext;
@@ -1381,5 +1382,222 @@ class SuperAdminController extends Controller
         );
 
         return back()->with('success', 'Pengaturan Platform & Pembayaran Langganan berhasil disimpan!');
+    }
+
+    public function visitors(Request $request)
+    {
+        $hideBots = !$request->boolean('show_bots');
+        $query = $this->buildVisitorQuery($request, $hideBots);
+
+        // Real-time online visitors (active in last 2 minutes)
+        $onlineQuery = WebsiteVisit::where('last_seen_at', '>=', now()->subMinutes(2));
+        if ($hideBots) {
+            $onlineQuery->where('is_bot', false);
+        }
+        $onlineNowCount = (int) $onlineQuery->distinct('visitor_token')->count('visitor_token');
+
+        $totalVisits = (clone $query)->count();
+        $guestVisits = (clone $query)->whereNull('user_id')->count();
+        $registeredVisits = (clone $query)->whereNotNull('user_id')->count();
+        $uniqueVisitors = (int) (clone $query)->distinct('visitor_token')->count('visitor_token');
+        $avgDurationSec = (int) round((float) ((clone $query)->avg('duration_seconds') ?? 0));
+
+        // 7-day trend (DB-agnostic PHP Carbon grouping — safe on MySQL & SQLite)
+        $trendStart = Carbon::today()->subDays(6)->startOfDay();
+        $trendQuery = WebsiteVisit::where('visited_at', '>=', $trendStart);
+        if ($hideBots) {
+            $trendQuery->where('is_bot', false);
+        }
+        $trendRows = $trendQuery->get(['visited_at', 'user_id']);
+
+        $trendBuckets = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $d = Carbon::today()->subDays($i);
+            $trendBuckets[$d->format('Y-m-d')] = [
+                'label' => $d->translatedFormat('d M'),
+                'guest' => 0,
+                'registered' => 0,
+            ];
+        }
+        foreach ($trendRows as $r) {
+            $dKey = $r->visited_at?->format('Y-m-d');
+            if ($dKey && isset($trendBuckets[$dKey])) {
+                if ($r->user_id) {
+                    $trendBuckets[$dKey]['registered']++;
+                } else {
+                    $trendBuckets[$dKey]['guest']++;
+                }
+            }
+        }
+        $visitorTrend = [
+            'labels' => array_column($trendBuckets, 'label'),
+            'guests' => array_column($trendBuckets, 'guest'),
+            'registered' => array_column($trendBuckets, 'registered'),
+        ];
+
+        $topPages = (clone $query)
+            ->select('page_path', DB::raw('MAX(page_title) as page_title'), DB::raw('COUNT(*) as visits_count'), DB::raw('AVG(duration_seconds) as avg_sec'))
+            ->groupBy('page_path')
+            ->orderByDesc('visits_count')
+            ->limit(6)
+            ->get();
+
+        $topLocations = (clone $query)
+            ->select('location_label', DB::raw('COUNT(*) as visits_count'))
+            ->groupBy('location_label')
+            ->orderByDesc('visits_count')
+            ->limit(6)
+            ->get();
+
+        $visits = $query->with(['user:id,name,username,role', 'tenant:id,name'])
+            ->latest('visited_at')
+            ->latest('id')
+            ->paginate(25)
+            ->withQueryString();
+
+        return view('superadmin.visitors', compact(
+            'visits',
+            'hideBots',
+            'onlineNowCount',
+            'totalVisits',
+            'guestVisits',
+            'registeredVisits',
+            'uniqueVisitors',
+            'avgDurationSec',
+            'visitorTrend',
+            'topPages',
+            'topLocations'
+        ));
+    }
+
+    public function exportVisitors(Request $request)
+    {
+        $hideBots = !$request->boolean('show_bots');
+        $rows = $this->buildVisitorQuery($request, $hideBots)
+            ->with(['user:id,name,username,role', 'tenant:id,name'])
+            ->latest('visited_at')
+            ->latest('id')
+            ->limit(5000)
+            ->get();
+
+        $platformName = strtoupper(PlatformSetting::platformName());
+        $filename = 'analitik-pengunjung-' . Carbon::now()->format('Ymd-His') . '.csv';
+
+        $headers = [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => "attachment; filename=\"{$filename}\"",
+            'Pragma' => 'no-cache',
+            'Cache-Control' => 'must-revalidate, post-check=0, pre-check=0',
+            'Expires' => '0',
+        ];
+
+        $callback = function () use ($rows, $platformName) {
+            $file = fopen('php://output', 'w');
+            fprintf($file, chr(0xEF) . chr(0xBB) . chr(0xBF));
+
+            fputcsv($file, ["LAPORAN PENGUNJUNG WEBSITE {$platformName}"]);
+            fputcsv($file, ['Tanggal Export', Carbon::now()->translatedFormat('d F Y H:i')]);
+            fputcsv($file, ['Total Baris', $rows->count()]);
+            fputcsv($file, []);
+            fputcsv($file, ['Tanggal', 'Jam (WIB)', 'Status Pengunjung', 'Username', 'Peran', 'Usaha (Tenant)', 'IP Address', 'Lokasi', 'Laman Dikunjungi', 'Judul Laman', 'Durasi (Detik)', 'Durasi Tampil', 'Perangkat', 'Browser', 'Referrer']);
+
+            foreach ($rows as $v) {
+                fputcsv($file, [
+                    $v->visited_at?->format('Y-m-d') ?? '-',
+                    $v->visited_at?->format('H:i:s') ?? '-',
+                    $v->user_id ? 'Terdaftar / Login' : 'Tamu (Guest)',
+                    $v->username ?? '-',
+                    strtoupper((string) $v->user_role),
+                    $v->tenant?->name ?? '-',
+                    $v->ip_address,
+                    $v->location_label ?? 'Tidak Diketahui',
+                    $v->page_path,
+                    $v->page_title ?? '-',
+                    (int) $v->duration_seconds,
+                    $v->formatted_duration,
+                    strtoupper((string) $v->device_type),
+                    $v->browser ?? '-',
+                    $v->referrer ?? 'Direct',
+                ]);
+            }
+
+            fclose($file);
+        };
+
+        return response()->stream($callback, 200, $headers);
+    }
+
+    public function pruneVisitors(Request $request)
+    {
+        $days = (int) $request->input('days', 30);
+        if (!in_array($days, [7, 30, 90], true)) {
+            $days = 30;
+        }
+
+        $deleted = WebsiteVisit::where('visited_at', '<', Carbon::now()->subDays($days))->delete();
+
+        PlatformAuditLog::record(
+            'system',
+            'prune_visitor_logs',
+            'WebsiteVisit',
+            null,
+            'Analitik Pengunjung',
+            "Membersihkan {$deleted} catatan pengunjung website yang berusia lebih dari {$days} hari."
+        );
+
+        return back()->with('success', "Berhasil membersihkan {$deleted} log pengunjung yang lebih lama dari {$days} hari.");
+    }
+
+    protected function buildVisitorQuery(Request $request, bool $hideBots = true)
+    {
+        $query = WebsiteVisit::query();
+
+        if ($hideBots) {
+            $query->where('is_bot', false);
+        }
+
+        $type = (string) $request->query('type', '');
+        if ($type === 'guest') {
+            $query->whereNull('user_id');
+        } elseif ($type === 'registered') {
+            $query->whereNotNull('user_id');
+        } elseif ($type === 'online') {
+            $query->where('last_seen_at', '>=', now()->subMinutes(2));
+        }
+
+        $startDate = $request->filled('start_date') ? (string) $request->query('start_date') : null;
+        $endDate = $request->filled('end_date') ? (string) $request->query('end_date') : null;
+        if ($startDate && $endDate && $startDate > $endDate) {
+            [$startDate, $endDate] = [$endDate, $startDate];
+        }
+        if ($startDate) {
+            $query->whereDate('visited_at', '>=', $startDate);
+        }
+        if ($endDate) {
+            $query->whereDate('visited_at', '<=', $endDate);
+        }
+
+        if ($request->filled('page_path')) {
+            $query->where('page_path', (string) $request->query('page_path'));
+        }
+
+        if ($request->filled('location')) {
+            $loc = trim((string) $request->query('location'));
+            $query->where('location_label', 'like', "%{$loc}%");
+        }
+
+        if ($request->filled('search')) {
+            $s = trim((string) $request->query('search'));
+            $query->where(function ($q) use ($s) {
+                $q->where('username', 'like', "%{$s}%")
+                  ->orWhere('ip_address', 'like', "%{$s}%")
+                  ->orWhere('location_label', 'like', "%{$s}%")
+                  ->orWhere('page_path', 'like', "%{$s}%")
+                  ->orWhere('page_title', 'like', "%{$s}%")
+                  ->orWhere('browser', 'like', "%{$s}%");
+            });
+        }
+
+        return $query;
     }
 }

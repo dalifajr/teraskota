@@ -471,5 +471,6 @@
         btnMonthly?.addEventListener('click', () => setCycle('monthly'));
         btnYearly?.addEventListener('click', () => setCycle('yearly'));
     </script>
+    @include('layouts.partials.visitor-tracker')
 </body>
 </html>

@@ -190,5 +190,6 @@
             });
         })();
     </script>
+    @include('layouts.partials.visitor-tracker')
 </body>
 </html>

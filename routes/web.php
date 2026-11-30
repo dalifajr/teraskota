@@ -21,10 +21,13 @@ use App\Http\Controllers\SuperAdminController;
 use App\Http\Controllers\SystemUpdateController;
 use App\Http\Controllers\TransactionController;
 use App\Http\Controllers\UserController;
+use App\Http\Controllers\VisitorTrackingController;
 
 // =========================================================================
-// 1. ANDROID PAYMENT LISTENER WEBHOOKS (CSRF Exempt)
+// 1. ANDROID PAYMENT LISTENER WEBHOOKS & VISITOR BEACON (CSRF Exempt)
 // =========================================================================
+// Website Visitor Active Duration & Heartbeat Ping (HMAC-SHA256 protected)
+Route::post('/visitor/ping', [VisitorTrackingController::class, 'ping'])->name('visitor.ping');
 // Platform SaaS Billing Auto-Verify Listener (Super Admin)
 Route::post('/listener/platform/payment', [PaymentListenerController::class, 'platformPayment'])->name('listener.platform.payment');
 Route::post('/listener/platform/test-connection', [PaymentListenerController::class, 'platformTestConnection'])->name('listener.platform.test');
@@ -147,6 +150,10 @@ Route::middleware('auth')->group(function () {
 
             Route::get('/audit-logs', [SuperAdminController::class, 'auditLogs'])->name('audit-logs');
             Route::get('/audit-logs/export', [SuperAdminController::class, 'exportAuditLogs'])->name('audit-logs.export');
+
+            Route::get('/visitors', [SuperAdminController::class, 'visitors'])->name('visitors');
+            Route::get('/visitors/export', [SuperAdminController::class, 'exportVisitors'])->name('visitors.export');
+            Route::post('/visitors/prune', [SuperAdminController::class, 'pruneVisitors'])->name('visitors.prune');
 
             Route::get('/settings', [SuperAdminController::class, 'settings'])->name('settings');
             Route::put('/settings', [SuperAdminController::class, 'updateSettings'])->name('settings.update');

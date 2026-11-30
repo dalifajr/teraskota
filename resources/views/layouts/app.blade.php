@@ -471,6 +471,7 @@
                     ['title' => 'Kode Promo & Kupon', 'subtitle' => 'Buat & kelola diskon langganan', 'icon' => 'fa-ticket text-success', 'url' => route('superadmin.promos')],
                     ['title' => 'Paket & Harga', 'subtitle' => 'Atur tier langganan & kuota', 'icon' => 'fa-layer-group text-info', 'url' => route('superadmin.plans')],
                     ['title' => 'Pengaturan Platform', 'subtitle' => 'QRIS billing, broadcast & registrasi', 'icon' => 'fa-sliders text-secondary', 'url' => route('superadmin.settings')],
+                    ['title' => 'Pengunjung Website', 'subtitle' => 'Pantau trafik tamu, login, lokasi IP & durasi', 'icon' => 'fa-earth-asia text-info', 'url' => route('superadmin.visitors')],
                 ]
                 : [
                     ['title' => 'Buka Terminal Kasir POS', 'subtitle' => 'Layani transaksi tunai & QRIS', 'icon' => 'fa-cash-register text-success', 'url' => route('pos.index')],
@@ -594,6 +595,7 @@
         </script>
     @endif
 
+    @include('layouts.partials.visitor-tracker')
     @yield('scripts')
 </body>
 </html>

@@ -15,6 +15,10 @@ $app = Application::configure(basePath: dirname(__DIR__))
         // to prevent ERR_TOO_MANY_REDIRECTS and ensure HTTPS scheme detection
         $middleware->trustProxies(at: '*');
 
+        $middleware->web(append: [
+            \App\Http\Middleware\TrackWebsiteVisitor::class,
+        ]);
+
         $middleware->alias([
             'role' => \App\Http\Middleware\CheckRole::class,
             'subscription' => \App\Http\Middleware\CheckSubscription::class,
@@ -22,6 +26,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
         $middleware->validateCsrfTokens(except: [
             'listener/*',
             'api/*',
+            'visitor/ping',
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

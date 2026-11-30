@@ -1,6 +1,6 @@
 RENCANA PENGEMBANGAN FITUR DAN PERBAIKAN;
 
-lakukan evaluasi terhadap fitur yang ada pada role superadmin, dan admin. lakukan brainstorming untuk mendapatkan hasil evaluasi yang maksimal. hasil evaluasi bisa berupa perbaikan ataupun penambahan fitur baru.
+saya ingin kamu menambahkan fitur untuk melihat siapa pengunjung wesbsite, baik yang belum registrasi ataupun sudah registrasi. superadmin dapat melihatnya di panel admin. data yang saya butuhkan adalah, username (jika sudah login), tanggal, dan jam kunjungan, lokasi kunjungan(bisa dilihat dari IP Address), laman yang dikunjungi, dan berapa lama waktu kunjungan.
 
 
 

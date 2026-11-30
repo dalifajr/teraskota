@@ -1802,4 +1802,124 @@ class SaasMultiTenantTest extends TestCase
             'email' => 'manualr5@test.id',
         ]);
     }
+
+    public function test_website_visitor_analytics_tracking_beacon_duration_and_superadmin_panel(): void
+    {
+        $superAdmin = User::where('username', 'superadmin')->firstOrFail();
+        $subService = app(SubscriptionService::class);
+
+        $store = $subService->provisionTenant(
+            ['name' => 'Kopi Pengunjung R6', 'business_type' => 'Kedai Minuman / Kopi'],
+            ['name' => 'Owner Pengunjung', 'username' => 'visitor_owner', 'email' => 'vis@test.id', 'password' => 'secret123'],
+            true
+        );
+
+        \App\Models\WebsiteVisit::query()->delete();
+
+        // 1. Guest visiting Landing Page & Register is tracked with IP location, page_path, and guest role
+        $this->withHeaders([
+            'User-Agent' => 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+            'CF-Connecting-IP' => '127.0.0.1',
+        ])->get('/')->assertStatus(200);
+
+        $guestVisit = \App\Models\WebsiteVisit::latest('id')->first();
+        $this->assertNotNull($guestVisit);
+        $this->assertNull($guestVisit->user_id);
+        $this->assertNull($guestVisit->username);
+        $this->assertEquals('guest', $guestVisit->user_role);
+        $this->assertEquals('/', $guestVisit->page_path);
+        $this->assertEquals('Lokal / Intranet', $guestVisit->location_label);
+        $this->assertEquals('mobile', $guestVisit->device_type);
+        $this->assertEquals('Chrome', $guestVisit->browser);
+        $this->assertFalse($guestVisit->is_bot);
+
+        // 2. Beacon duration ping rejects invalid HMAC token (403) and updates duration accurately with valid token (200)
+        $this->postJson('/visitor/ping', [
+            'visit_id' => $guestVisit->id,
+            'token' => 'forged-token-123',
+            'duration_seconds' => 145,
+        ])->assertStatus(403);
+
+        $this->postJson('/visitor/ping', [
+            'visit_id' => $guestVisit->id,
+            'token' => $guestVisit->generatePingToken(),
+            'duration_seconds' => 145,
+            'page_title' => 'KasirLoka - Beranda',
+        ])->assertStatus(200)->assertJson(['ok' => true, 'duration_seconds' => 145]);
+
+        $this->assertEquals(145, (int) $guestVisit->fresh()->duration_seconds);
+        $this->assertEquals('2 mnt 25 dtk', $guestVisit->fresh()->formatted_duration);
+
+        // 3. Registered Tenant Admin visiting /dashboard is tracked with username, tenant_id, role, and Cloudflare header location
+        $this->actingAs($store['user'])
+            ->withHeaders([
+                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36',
+                'CF-Connecting-IP' => '103.28.12.55',
+                'CF-IPCountry' => 'ID',
+                'CF-IPCity' => 'Bandung',
+                'CF-Region' => 'Jawa Barat',
+            ])
+            ->get('/dashboard')
+            ->assertStatus(200);
+
+        $adminVisit = \App\Models\WebsiteVisit::where('user_id', $store['user']->id)->latest('id')->first();
+        $this->assertNotNull($adminVisit);
+        $this->assertEquals('visitor_owner', $adminVisit->username);
+        $this->assertEquals($store['tenant']->id, $adminVisit->tenant_id);
+        $this->assertEquals('admin', $adminVisit->user_role);
+        $this->assertEquals('/dashboard', $adminVisit->page_path);
+        $this->assertEquals('103.28.12.55', $adminVisit->ip_address);
+        $this->assertEquals('Bandung, Jawa Barat, ID', $adminVisit->location_label);
+
+        // 4. Noise / JSON requests & Super Admin visitors page itself are NOT logged
+        $countBeforeNoise = \App\Models\WebsiteVisit::count();
+        $this->actingAs($store['user'])->getJson('/quick-search?q=Kopi')->assertStatus(200);
+        $this->actingAs($superAdmin)->get('/superadmin/visitors')->assertStatus(200);
+        $this->assertEquals($countBeforeNoise, \App\Models\WebsiteVisit::count());
+
+        // 5. Access control: Tenant Admin is blocked & redirected away from /superadmin/visitors
+        $this->actingAs($store['user'])->get('/superadmin/visitors')
+            ->assertRedirect('/dashboard')
+            ->assertSessionHas('error');
+
+        // 6. Super Admin can view, filter (guest / registered / search), export CSV, and prune old visitor logs
+        $this->actingAs($superAdmin)->get('/superadmin/visitors')
+            ->assertStatus(200)
+            ->assertSee('visitor_owner')
+            ->assertSee('Bandung, Jawa Barat, ID')
+            ->assertSee('Tamu (Belum Login)')
+            ->assertSee('2 mnt 25 dtk');
+
+        $this->actingAs($superAdmin)->get('/superadmin/visitors?type=guest')
+            ->assertStatus(200)
+            ->assertSee('Tamu (Belum Login)')
+            ->assertDontSee('@visitor_owner');
+
+        $this->actingAs($superAdmin)->get('/superadmin/visitors?type=registered&search=Bandung')
+            ->assertStatus(200)
+            ->assertSee('visitor_owner');
+
+        $csvResp = $this->actingAs($superAdmin)->get('/superadmin/visitors/export');
+        $csvResp->assertStatus(200);
+        $csvBody = $csvResp->streamedContent();
+        $this->assertStringContainsString('visitor_owner', $csvBody);
+        $this->assertStringContainsString('Bandung, Jawa Barat, ID', $csvBody);
+
+        // Prune old logs (>30 days) removes old record & keeps recent records
+        $oldVisit = \App\Models\WebsiteVisit::create([
+            'visitor_token' => 'old-visitor-token-1234',
+            'ip_address' => '127.0.0.1',
+            'location_label' => 'Lokal / Intranet',
+            'page_path' => '/login',
+            'user_role' => 'guest',
+            'visited_at' => now()->subDays(45),
+            'last_seen_at' => now()->subDays(45),
+            'duration_seconds' => 10,
+        ]);
+        $this->actingAs($superAdmin)->post('/superadmin/visitors/prune', ['days' => 30])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+        $this->assertDatabaseMissing('website_visits', ['id' => $oldVisit->id]);
+        $this->assertDatabaseHas('website_visits', ['id' => $adminVisit->id]);
+    }
 }
