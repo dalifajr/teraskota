@@ -1869,7 +1869,69 @@ class SaasMultiTenantTest extends TestCase
         $this->assertEquals('admin', $adminVisit->user_role);
         $this->assertEquals('/dashboard', $adminVisit->page_path);
         $this->assertEquals('103.28.12.55', $adminVisit->ip_address);
-        $this->assertEquals('Bandung, Jawa Barat, ID', $adminVisit->location_label);
+        $this->assertEquals('Bandung, Jawa Barat, Indonesia', $adminVisit->location_label);
+
+        // 3b. Cloudflare Free Tier (CF-IPCountry: ID WITHOUT CF-IPCity) maps to full "Indonesia" + sets needs_geo=true
+        //     and client-side fallback ping enriches exact City/Region AND warms IP cache for subsequent visits!
+        $this->flushHeaders();
+        $this->actingAs($store['user'])
+            ->withHeaders([
+                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/122.0.0.0 Safari/537.36',
+                'CF-Connecting-IP' => '103.28.12.88',
+                'CF-IPCountry' => 'ID',
+            ])
+            ->get('/menus')
+            ->assertStatus(200)
+            ->assertSee('"needs_geo":true', false);
+
+        $cfOnlyVisit = \App\Models\WebsiteVisit::where('ip_address', '103.28.12.88')->latest('id')->firstOrFail();
+        $this->assertEquals('Indonesia', $cfOnlyVisit->location_label);
+        $this->assertNull($cfOnlyVisit->city);
+
+        // Browser fallback sends city/region via HMAC-authenticated /visitor/ping
+        $this->postJson('/visitor/ping', [
+            'visit_id' => $cfOnlyVisit->id,
+            'token' => $cfOnlyVisit->generatePingToken(),
+            'duration_seconds' => 35,
+            'city' => 'Surabaya',
+            'region' => 'Jawa Timur',
+            'country' => 'ID',
+        ])->assertStatus(200)->assertJson([
+            'ok' => true,
+            'location_label' => 'Surabaya, Jawa Timur, Indonesia',
+        ]);
+
+        $this->assertEquals('Surabaya', $cfOnlyVisit->fresh()->city);
+        $this->assertEquals('Surabaya, Jawa Timur, Indonesia', $cfOnlyVisit->fresh()->location_label);
+
+        // Subsequent visit from same IP hits warm server cache at 0ms -> already has Surabaya & needs_geo=false!
+        $this->actingAs($store['user'])
+            ->withHeaders([
+                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/122.0.0.0 Safari/537.36',
+                'CF-Connecting-IP' => '103.28.12.88',
+                'CF-IPCountry' => 'ID',
+            ])
+            ->get('/reports')
+            ->assertStatus(200)
+            ->assertSee('"needs_geo":false', false);
+
+        $cachedVisit = \App\Models\WebsiteVisit::where('ip_address', '103.28.12.88')->latest('id')->firstOrFail();
+        $this->assertEquals('Surabaya', $cachedVisit->city);
+        $this->assertEquals('Surabaya, Jawa Timur, Indonesia', $cachedVisit->location_label);
+
+        // 3c. Enrich legacy bare "ID" records via Super Admin endpoint
+        $legacyIdVisit = \App\Models\WebsiteVisit::create([
+            'visitor_token' => 'legacy-id-only-token',
+            'ip_address' => '103.28.12.99',
+            'country' => 'ID',
+            'location_label' => 'ID',
+            'page_path' => '/',
+            'user_role' => 'guest',
+            'visited_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+        $this->actingAs($superAdmin)->post('/superadmin/visitors/enrich-locations')->assertRedirect();
+        $this->assertEquals('Indonesia', $legacyIdVisit->fresh()->location_label);
 
         // 4. Noise / JSON requests & Super Admin visitors page itself are NOT logged
         $countBeforeNoise = \App\Models\WebsiteVisit::count();
@@ -1886,7 +1948,9 @@ class SaasMultiTenantTest extends TestCase
         $this->actingAs($superAdmin)->get('/superadmin/visitors')
             ->assertStatus(200)
             ->assertSee('visitor_owner')
-            ->assertSee('Bandung, Jawa Barat, ID')
+            ->assertSee('Bandung')
+            ->assertSee('Jawa Barat, Indonesia')
+            ->assertSee('Surabaya')
             ->assertSee('Tamu (Belum Login)')
             ->assertSee('2 mnt 25 dtk');
 
@@ -1903,7 +1967,8 @@ class SaasMultiTenantTest extends TestCase
         $csvResp->assertStatus(200);
         $csvBody = $csvResp->streamedContent();
         $this->assertStringContainsString('visitor_owner', $csvBody);
-        $this->assertStringContainsString('Bandung, Jawa Barat, ID', $csvBody);
+        $this->assertStringContainsString('Bandung, Jawa Barat, Indonesia', $csvBody);
+        $this->assertStringContainsString('Surabaya, Jawa Timur, Indonesia', $csvBody);
 
         // Prune old logs (>30 days) removes old record & keeps recent records
         $oldVisit = \App\Models\WebsiteVisit::create([

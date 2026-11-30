@@ -81,6 +81,7 @@ class TrackWebsiteVisitor
                         'id' => $visit->id,
                         'token' => $visit->generatePingToken(),
                         'ping_url' => url('/visitor/ping'),
+                        'needs_geo' => (bool) ($loc['needs_lookup'] && !$uaInfo['is_bot']),
                     ]);
 
                     // Non-blocking GeoIP lookup AFTER response is flushed to the browser
@@ -90,8 +91,10 @@ class TrackWebsiteVisitor
                         app()->terminating(function () use ($visitId, $ip, $service) {
                             try {
                                 $resolved = $service->lookupPublicIpLocation($ip);
-                                if ($resolved) {
-                                    WebsiteVisit::where('id', $visitId)->update([
+                                if ($resolved && !empty($resolved['city'])) {
+                                    WebsiteVisit::where('id', $visitId)->orWhere(function ($q) use ($ip) {
+                                        $q->where('ip_address', $ip)->whereNull('city');
+                                    })->update([
                                         'country' => $resolved['country'],
                                         'region' => $resolved['region'],
                                         'city' => $resolved['city'],

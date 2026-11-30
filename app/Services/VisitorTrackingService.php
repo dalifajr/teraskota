@@ -8,6 +8,32 @@ use Illuminate\Support\Facades\Http;
 
 class VisitorTrackingService
 {
+    protected const COUNTRY_NAMES = [
+        'ID' => 'Indonesia',
+        'SG' => 'Singapura',
+        'MY' => 'Malaysia',
+        'BN' => 'Brunei Darussalam',
+        'TH' => 'Thailand',
+        'VN' => 'Vietnam',
+        'PH' => 'Filipina',
+        'AU' => 'Australia',
+        'JP' => 'Jepang',
+        'KR' => 'Korea Selatan',
+        'CN' => 'Tiongkok',
+        'HK' => 'Hong Kong',
+        'TW' => 'Taiwan',
+        'IN' => 'India',
+        'US' => 'Amerika Serikat',
+        'GB' => 'Inggris',
+        'NL' => 'Belanda',
+        'DE' => 'Jerman',
+        'FR' => 'Prancis',
+        'CA' => 'Kanada',
+        'AE' => 'Uni Emirat Arab',
+        'SA' => 'Arab Saudi',
+        'TL' => 'Timor Leste',
+    ];
+
     /**
      * Resolve the true client IP address safely behind proxies / Cloudflare.
      */
@@ -41,7 +67,84 @@ class VisitorTrackingService
     }
 
     /**
-     * Resolve location instantly (0 ms) using private-IP check, CDN headers, or cache.
+     * Convert ISO 3166-1 alpha-2 country code (e.g. "ID") to readable country name ("Indonesia").
+     */
+    public function countryNameFromCode(?string $code): ?string
+    {
+        $clean = trim((string) ($code ?? ''));
+        if ($clean === '') {
+            return null;
+        }
+
+        $upper = strtoupper($clean);
+        if (strlen($upper) === 2) {
+            if (isset(self::COUNTRY_NAMES[$upper])) {
+                return self::COUNTRY_NAMES[$upper];
+            }
+            if (class_exists(\Locale::class)) {
+                $display = \Locale::getDisplayRegion('-' . $upper, 'id');
+                if (is_string($display) && $display !== '' && strtoupper($display) !== $upper) {
+                    return $display;
+                }
+            }
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Build a clean human-readable location label without duplicate parts.
+     */
+    public function formatLocationLabel(?string $city, ?string $region, ?string $country): string
+    {
+        $city = trim((string) ($city ?? ''));
+        $region = trim((string) ($region ?? ''));
+        $country = $this->countryNameFromCode($country) ?? '';
+
+        $parts = [];
+        foreach ([$city, $region, $country] as $part) {
+            if ($part === '') {
+                continue;
+            }
+            $already = false;
+            foreach ($parts as $existing) {
+                if (strcasecmp($existing, $part) === 0) {
+                    $already = true;
+                    break;
+                }
+            }
+            if (!$already) {
+                $parts[] = $part;
+            }
+        }
+
+        return !empty($parts) ? substr(implode(', ', $parts), 0, 180) : 'Tidak Diketahui';
+    }
+
+    /**
+     * Cache a resolved IP location for 7 days.
+     */
+    public function cacheIpLocation(string $ip, array $location): void
+    {
+        if ($this->isPrivateIp($ip) || empty($location['city'])) {
+            return;
+        }
+
+        Cache::put("geoip:v2:{$ip}", [
+            'country' => $location['country'] ?? null,
+            'region' => $location['region'] ?? null,
+            'city' => $location['city'] ?? null,
+            'location_label' => $location['location_label'] ?? $this->formatLocationLabel(
+                $location['city'] ?? null,
+                $location['region'] ?? null,
+                $location['country'] ?? null
+            ),
+        ], now()->addDays(7));
+    }
+
+    /**
+     * Resolve location instantly (0 ms) using private-IP check, server cache, or CDN headers.
+     * Always sets needs_lookup = true when city is still missing for a public IP!
      *
      * @return array{country: ?string, region: ?string, city: ?string, location_label: string, needs_lookup: bool}
      */
@@ -57,24 +160,28 @@ class VisitorTrackingService
             ];
         }
 
-        // Cloudflare / CDN zero-latency geolocation headers
-        $cfCountry = trim((string) $request->header('CF-IPCountry', ''));
-        $cfCity = trim((string) $request->header('CF-IPCity', ''));
-        $cfRegion = trim((string) $request->header('CF-Region', ''));
-        if ($cfCountry !== '' && strtoupper($cfCountry) !== 'XX') {
-            $parts = array_filter([$cfCity, $cfRegion, strtoupper($cfCountry)]);
-            return [
-                'country' => strtoupper($cfCountry),
-                'region' => $cfRegion ?: null,
-                'city' => $cfCity ?: null,
-                'location_label' => implode(', ', $parts),
-                'needs_lookup' => false,
-            ];
+        // Check server cache FIRST so previously resolved City+Region+Country wins over country-only Cloudflare headers
+        $cached = Cache::get("geoip:v2:{$ip}");
+        if (is_array($cached) && !empty($cached['city'])) {
+            return array_merge($cached, ['needs_lookup' => false]);
         }
 
-        $cached = Cache::get("geoip:v1:{$ip}");
-        if (is_array($cached) && !empty($cached['location_label'])) {
-            return array_merge($cached, ['needs_lookup' => false]);
+        // Cloudflare / CDN zero-latency geolocation headers
+        $cfCountryRaw = trim((string) $request->header('CF-IPCountry', ''));
+        $cfCity = trim((string) $request->header('CF-IPCity', ''));
+        $cfRegion = trim((string) $request->header('CF-Region', ''));
+        if ($cfCountryRaw !== '' && strtoupper($cfCountryRaw) !== 'XX') {
+            $countryName = $this->countryNameFromCode($cfCountryRaw);
+            $hasCity = ($cfCity !== '');
+
+            return [
+                'country' => $countryName,
+                'region' => $cfRegion !== '' ? $cfRegion : null,
+                'city' => $hasCity ? $cfCity : null,
+                'location_label' => $this->formatLocationLabel($cfCity, $cfRegion, $countryName),
+                // Cloudflare Free only sends CF-IPCountry without CF-IPCity -> keep needs_lookup = true!
+                'needs_lookup' => !$hasCity,
+            ];
         }
 
         return [
@@ -87,60 +194,86 @@ class VisitorTrackingService
     }
 
     /**
-     * Perform cached, short-timeout GeoIP lookup for a public IP (called in app()->terminating).
+     * Perform cached, short-timeout multi-provider GeoIP lookup for a public IP.
      *
      * @return array{country: ?string, region: ?string, city: ?string, location_label: string}|null
      */
-    public function lookupPublicIpLocation(string $ip): ?array
+    public function lookupPublicIpLocation(string $ip, bool $forceRefresh = false): ?array
     {
         if ($this->isPrivateIp($ip) || app()->runningUnitTests()) {
             return null;
         }
 
-        $cacheKey = "geoip:v1:{$ip}";
-        $cached = Cache::get($cacheKey);
-        if (is_array($cached) && !empty($cached['location_label'])) {
-            return $cached;
+        $cacheKey = "geoip:v2:{$ip}";
+        if (!$forceRefresh) {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached) && !empty($cached['city'])) {
+                return $cached;
+            }
+            if (Cache::get("geoip:v2:fail:{$ip}")) {
+                return null;
+            }
         }
 
+        // Provider 1: ipwho.is (HTTPS, free, fast)
         try {
-            $res = Http::connectTimeout(1)
-                ->timeout(2)
-                ->acceptJson()
-                ->get('https://ipwho.is/' . urlencode($ip));
-
+            $res = Http::connectTimeout(1)->timeout(2)->acceptJson()->get('https://ipwho.is/' . urlencode($ip));
             if ($res->ok()) {
                 $data = $res->json();
-                if (is_array($data) && ($data['success'] ?? false) === true) {
-                    $city = trim((string) ($data['city'] ?? ''));
-                    $region = trim((string) ($data['region'] ?? ''));
-                    $country = trim((string) ($data['country'] ?? ''));
-                    $parts = array_values(array_unique(array_filter([$city, $region, $country])));
-
-                    $resolved = [
-                        'country' => $country !== '' ? substr($country, 0, 80) : null,
-                        'region' => $region !== '' ? substr($region, 0, 100) : null,
-                        'city' => $city !== '' ? substr($city, 0, 100) : null,
-                        'location_label' => !empty($parts) ? substr(implode(', ', $parts), 0, 180) : 'Tidak Diketahui',
-                    ];
-
-                    Cache::put($cacheKey, $resolved, now()->addDays(7));
-                    return $resolved;
+                if (is_array($data) && ($data['success'] ?? false) === true && !empty($data['city'])) {
+                    return $this->storeAndReturnGeo($ip, $data['city'] ?? null, $data['region'] ?? null, $data['country_code'] ?? ($data['country'] ?? null));
                 }
             }
         } catch (\Throwable $e) {
-            // Silently ignore network/shared-hosting outbound blocks
+            // Fall through to Provider 2
         }
 
-        // Negative-cache for 30 minutes to avoid repeated failed lookups
-        Cache::put($cacheKey, [
-            'country' => null,
-            'region' => null,
-            'city' => null,
-            'location_label' => 'Tidak Diketahui',
-        ], now()->addMinutes(30));
+        // Provider 2: ip-api.com (HTTP, works even when OpenSSL/HTTPS CA is outdated on shared hosting)
+        try {
+            $res = Http::connectTimeout(1)->timeout(2)->acceptJson()->get('http://ip-api.com/json/' . urlencode($ip) . '?fields=status,countryCode,country,regionName,city');
+            if ($res->ok()) {
+                $data = $res->json();
+                if (is_array($data) && ($data['status'] ?? '') === 'success' && !empty($data['city'])) {
+                    return $this->storeAndReturnGeo($ip, $data['city'] ?? null, $data['regionName'] ?? null, $data['countryCode'] ?? ($data['country'] ?? null));
+                }
+            }
+        } catch (\Throwable $e) {
+            // Fall through to Provider 3
+        }
 
+        // Provider 3: get.geojs.io (HTTPS, free, reliable)
+        try {
+            $res = Http::connectTimeout(1)->timeout(2)->acceptJson()->get('https://get.geojs.io/v1/ip/geo/' . urlencode($ip) . '.json');
+            if ($res->ok()) {
+                $data = $res->json();
+                if (is_array($data) && !empty($data['city'])) {
+                    return $this->storeAndReturnGeo($ip, $data['city'] ?? null, $data['region'] ?? null, $data['country_code'] ?? ($data['country'] ?? null));
+                }
+            }
+        } catch (\Throwable $e) {
+            // Ignore outbound network failure on restricted shared hosting
+        }
+
+        // Short negative cache (15 mins) so failed outbound hosts don't stall every request
+        Cache::put("geoip:v2:fail:{$ip}", true, now()->addMinutes(15));
         return null;
+    }
+
+    protected function storeAndReturnGeo(string $ip, ?string $city, ?string $region, ?string $country): array
+    {
+        $cleanCity = trim((string) ($city ?? ''));
+        $cleanRegion = trim((string) ($region ?? ''));
+        $cleanCountry = $this->countryNameFromCode($country);
+
+        $resolved = [
+            'country' => $cleanCountry ? substr($cleanCountry, 0, 80) : null,
+            'region' => $cleanRegion !== '' ? substr($cleanRegion, 0, 100) : null,
+            'city' => $cleanCity !== '' ? substr($cleanCity, 0, 100) : null,
+            'location_label' => $this->formatLocationLabel($cleanCity, $cleanRegion, $cleanCountry),
+        ];
+
+        $this->cacheIpLocation($ip, $resolved);
+        return $resolved;
     }
 
     /**

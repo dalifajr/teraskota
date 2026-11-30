@@ -1527,6 +1527,72 @@ class SuperAdminController extends Controller
         return response()->stream($callback, 200, $headers);
     }
 
+    public function enrichVisitorLocations()
+    {
+        $trackingService = app(\App\Services\VisitorTrackingService::class);
+        $updatedRows = 0;
+        $resolvedIps = 0;
+
+        // 1. Expand any legacy 2-letter ISO country codes (e.g. "ID" -> "Indonesia")
+        $legacyCodeRows = WebsiteVisit::whereNull('city')
+            ->whereNotNull('location_label')
+            ->get(['id', 'country', 'location_label']);
+
+        foreach ($legacyCodeRows as $row) {
+            $lbl = trim((string) $row->location_label);
+            if (strlen($lbl) === 2 && ctype_alpha($lbl)) {
+                $full = $trackingService->countryNameFromCode($lbl);
+                if ($full && $full !== $lbl) {
+                    WebsiteVisit::where('id', $row->id)->update([
+                        'country' => $full,
+                        'location_label' => $full,
+                    ]);
+                    $updatedRows++;
+                }
+            }
+        }
+
+        // 2. Resolve up to 20 unique public IPs that still lack city info
+        $ips = WebsiteVisit::whereNull('city')
+            ->whereNotNull('ip_address')
+            ->latest('id')
+            ->distinct()
+            ->limit(20)
+            ->pluck('ip_address');
+
+        foreach ($ips as $ip) {
+            $ipStr = (string) $ip;
+            if ($trackingService->isPrivateIp($ipStr)) {
+                $affected = WebsiteVisit::where('ip_address', $ipStr)->whereNull('city')->update([
+                    'country' => 'Lokal',
+                    'region' => 'Intranet',
+                    'city' => 'Localhost',
+                    'location_label' => 'Lokal / Intranet',
+                ]);
+                $updatedRows += $affected;
+                continue;
+            }
+
+            $geo = $trackingService->lookupPublicIpLocation($ipStr, true);
+            if ($geo && !empty($geo['city'])) {
+                $affected = WebsiteVisit::where('ip_address', $ipStr)->whereNull('city')->update([
+                    'country' => $geo['country'],
+                    'region' => $geo['region'],
+                    'city' => $geo['city'],
+                    'location_label' => $geo['location_label'],
+                ]);
+                $updatedRows += $affected;
+                $resolvedIps++;
+            }
+        }
+
+        if ($updatedRows > 0) {
+            return back()->with('success', "Berhasil melengkapi informasi lokasi pada {$updatedRows} catatan kunjungan ({$resolvedIps} IP publik berhasil dideteksi hingga kota).");
+        }
+
+        return back()->with('info', 'Semua catatan kunjungan sudah memiliki lokasi terbaru, atau server hosting membatasi koneksi GeoIP keluar (kunjungan baru tetap otomatis terdeteksi kota melalui browser pengunjung).');
+    }
+
     public function pruneVisitors(Request $request)
     {
         $days = (int) $request->input('days', 30);

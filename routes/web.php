@@ -153,6 +153,7 @@ Route::middleware('auth')->group(function () {
 
             Route::get('/visitors', [SuperAdminController::class, 'visitors'])->name('visitors');
             Route::get('/visitors/export', [SuperAdminController::class, 'exportVisitors'])->name('visitors.export');
+            Route::post('/visitors/enrich-locations', [SuperAdminController::class, 'enrichVisitorLocations'])->name('visitors.enrich');
             Route::post('/visitors/prune', [SuperAdminController::class, 'pruneVisitors'])->name('visitors.prune');
 
             Route::get('/settings', [SuperAdminController::class, 'settings'])->name('settings');

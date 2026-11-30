@@ -194,6 +194,13 @@
                 @endif
             </form>
 
+            <form action="{{ route('superadmin.visitors.enrich') }}" method="POST" class="m-0">
+                @csrf
+                <button type="submit" class="btn btn-sm btn-outline-primary" title="Lengkapi nama kota & provinsi untuk data kunjungan lama yang masih hanya menampilkan kode negara">
+                    <i class="fa-solid fa-location-crosshairs me-1"></i>Lengkapi Kota
+                </button>
+            </form>
+
             <a href="{{ route('superadmin.visitors.export', request()->query()) }}" class="btn btn-sm btn-outline-dark" title="Unduh Data Pengunjung (CSV)">
                 <i class="fa-solid fa-file-csv me-1"></i>CSV
             </a>
@@ -265,10 +272,19 @@
                             <div class="text-muted font-monospace" style="font-size: 0.78rem;">{{ $v->visited_at?->format('H:i:s') }} WIB</div>
                         </td>
                         <td>
-                            <div class="fw-semibold text-dark">
-                                <i class="fa-solid fa-location-dot text-danger me-1"></i>{{ $v->location_label ?: 'Tidak Diketahui' }}
-                            </div>
-                            <code class="text-muted" style="font-size: 0.75rem;">{{ $v->ip_address }}</code>
+                            @if($v->city)
+                                <div class="fw-bold text-dark">
+                                    <i class="fa-solid fa-location-dot text-danger me-1"></i>{{ $v->city }}
+                                </div>
+                                <div class="text-muted" style="font-size: 0.74rem;">
+                                    {{ implode(', ', array_filter([$v->region, $v->country])) ?: $v->location_label }}
+                                </div>
+                            @else
+                                <div class="fw-semibold text-dark">
+                                    <i class="fa-solid fa-location-dot text-danger me-1"></i>{{ $v->location_label ?: 'Tidak Diketahui' }}
+                                </div>
+                            @endif
+                            <code class="text-muted" style="font-size: 0.74rem;">{{ $v->ip_address }}</code>
                         </td>
                         <td>
                             <div class="fw-semibold text-dark text-truncate" style="max-width: 260px;" title="{{ $v->page_title ?: $v->page_path }}">

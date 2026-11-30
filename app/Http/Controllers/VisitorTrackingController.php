@@ -3,12 +3,21 @@
 namespace App\Http\Controllers;
 
 use App\Models\WebsiteVisit;
+use App\Services\VisitorTrackingService;
 use Illuminate\Http\Request;
 
 class VisitorTrackingController extends Controller
 {
+    protected VisitorTrackingService $trackingService;
+
+    public function __construct(VisitorTrackingService $trackingService)
+    {
+        $this->trackingService = $trackingService;
+    }
+
     /**
-     * Receive active duration & heartbeat pings from navigator.sendBeacon / fetch(keepalive).
+     * Receive active duration, heartbeat, and optional client-side GeoIP fallback pings
+     * from navigator.sendBeacon / fetch(keepalive).
      */
     public function ping(Request $request)
     {
@@ -51,11 +60,44 @@ class VisitorTrackingController extends Controller
             }
         }
 
+        // Layer 2 Fallback GeoIP (crucial when shared hosting blocks server-side outbound HTTP)
+        if (empty($visit->city) && !empty($payload['city']) && is_string($payload['city'])) {
+            $city = substr(trim(strip_tags($payload['city'])), 0, 100);
+            $region = !empty($payload['region']) && is_string($payload['region'])
+                ? substr(trim(strip_tags($payload['region'])), 0, 100)
+                : $visit->region;
+            $rawCountry = !empty($payload['country']) && is_string($payload['country'])
+                ? trim(strip_tags($payload['country']))
+                : $visit->country;
+            $country = $this->trackingService->countryNameFromCode($rawCountry);
+
+            if ($city !== '') {
+                $label = $this->trackingService->formatLocationLabel($city, $region, $country);
+                $geoFields = [
+                    'city' => $city,
+                    'region' => $region ?: null,
+                    'country' => $country ? substr($country, 0, 80) : null,
+                    'location_label' => $label,
+                ];
+                $updateData = array_merge($updateData, $geoFields);
+
+                // Warm server-side cache & enrich older rows from same IP missing city
+                if (!empty($visit->ip_address) && !$this->trackingService->isPrivateIp($visit->ip_address)) {
+                    $this->trackingService->cacheIpLocation($visit->ip_address, $geoFields);
+                    WebsiteVisit::where('ip_address', $visit->ip_address)
+                        ->where('id', '!=', $visit->id)
+                        ->whereNull('city')
+                        ->update($geoFields);
+                }
+            }
+        }
+
         $visit->update($updateData);
 
         return response()->json([
             'ok' => true,
             'duration_seconds' => $clampedDuration,
+            'location_label' => $visit->location_label,
         ]);
     }
 }
